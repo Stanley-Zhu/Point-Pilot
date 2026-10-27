@@ -2,10 +2,11 @@
 
 from fastapi import FastAPI
 
-from app.routes import programs
+from app.routes import accounts, programs
 
 app = FastAPI(title="Point Pilot API")
 app.include_router(programs.router)
+app.include_router(accounts.router)
 
 
 @app.get("/health")
