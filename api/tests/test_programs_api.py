@@ -5,7 +5,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models import Account, Program
+from app.models import Program
 
 HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
 
@@ -70,10 +70,8 @@ def test_delete_unknown_program_is_not_found(client: TestClient) -> None:
 
 def test_program_with_accounts_cannot_be_deleted(client: TestClient, db: Session) -> None:
     program = create(client)
-    # No POST /accounts yet, so add the account straight through the session.
-    # commit() only releases a savepoint here; the test's outer transaction still rolls back.
-    db.add(Account(program_id=program["id"], member_ref="1234"))
-    db.commit()
+    account = client.post("/accounts", json={"program_id": program["id"], "member_ref": "1234"})
+    assert account.status_code == 201, account.text
 
     response = client.delete(f"/programs/{program['id']}")
 

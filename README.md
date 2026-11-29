@@ -1,2 +1,99 @@
-# Point-Pilot
-Travel points tracker
+# Point Pilot
+
+A personal travel-points tracker. It treats every points balance you hold as one portfolio, then recommends the cheapest points-or-cash path for a trip.
+
+- **Ledger, not balances.** Every earn, burn, transfer, expiration and correction is an append-only event. A balance is the sum of its account's events. Undo writes a reversal event instead of editing a row.
+- **Code computes, Claude explains.** Code enumerates and scores every payment option in dollars saved and cents per point. Claude only ranks and explains them, and code validates its output.
+- **No aggregator, no bank passwords.** You enter balances by hand at first. Later they're read from your own program emails (Gmail, read-only), and code verifies each figure before it reaches the ledger.
+
+## Stack
+
+| Layer | Tech |
+| --- | --- |
+| API | Python 3.12+, FastAPI, SQLAlchemy 2.0 (sync), Alembic, pydantic-settings |
+| Database | Postgres 16 (Docker) |
+| Web | React 19, Vite, TypeScript, TanStack Query |
+| Tests | pytest, run against a real Postgres test database |
+| Tooling | pip + venv, setuptools |
+| Planned | Redis 7 + RQ worker, Gmail API, Claude API (structured outputs), openapi-typescript client |
+
+## Repo layout
+
+```
+api/                 FastAPI app (pip project)
+  app/models/        SQLAlchemy tables and views
+  app/schemas/       Pydantic request/response shapes
+  app/routes/        One router per resource
+  migrations/        Alembic migrations
+  tests/             pytest suite
+  postman/           Postman collection for the current endpoints
+web/                 React + Vite frontend
+docker/              Postgres init script (roles and databases)
+docker-compose.yml   Local Postgres
+```
+
+## Database roles
+
+`docker/postgres-init.sql` creates two roles. The split keeps the ledger append-only at the database level.
+
+| Role | Used by | Can do |
+| --- | --- | --- |
+| `pointpilot_owner` | Alembic | Owns the schema and runs migrations |
+| `pointpilot_admin` | The API | Reads and writes data; has no `UPDATE` or `DELETE` on `ledger_events` |
+
+## Getting started
+
+Requires Docker, Python 3.12+ and Node.js.
+
+**1. Start Postgres**
+
+```powershell
+docker compose up -d
+```
+
+**2. Set up the API** (from `api/`)
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+copy .env.example .env   # then fill in the database URLs
+alembic upgrade head
+dev                      # runs uvicorn with reload on http://127.0.0.1:8000
+```
+
+Interactive API docs are at http://127.0.0.1:8000/docs.
+
+**3. Run the tests** (from `api/`, with the venv active)
+
+```powershell
+pytest
+```
+
+**4. Run the web app** (from `web/`)
+
+```powershell
+npm install
+npm run dev
+```
+
+## API
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Smoke check; doesn't touch the database |
+| `GET /programs` | List the program catalog |
+| `POST /programs` | Add a program (409 if the name already exists) |
+| `DELETE /programs/{id}` | Delete a program that has no accounts |
+| `POST /accounts` | Add a loyalty account to a program |
+
+The rest of the Phase 1a endpoints (balances, ledger, events, snapshots, CSV import) are planned.
+
+## Roadmap
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1a | Manual entry and CSV import, snapshot reconciliation, dashboard and ledger screens | In progress |
+| 1b | Gmail ingestion with Claude extraction, Redis + RQ worker, email review queue | Planned |
+| 2 | Trip planner: code-scored options, Claude ranking with a code fallback | Planned |
+| 3 | Alerts for expirations, reconciliation gaps and transfer bonuses | Planned |

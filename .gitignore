@@ -3,3 +3,7 @@ docs/*
 
 # AI files
 CLAUDE.md
+
+# Secrets
+.env
+*.local
