@@ -1,0 +1,12 @@
+# Master changelog: every schema change, in the order it runs.
+# Liquibase runs each changeset once and records it in databasechangelog.
+# Never edit a changeset that has run anywhere; add a new file instead.
+# Paths are relative to LIQUIBASE_SEARCH_PATH (/liquibase/changelog in Docker). Keep them stable:
+# Liquibase identifies a changeset by file path + author + id.
+databaseChangeLog:
+  - include:
+      file: changes/001-ledger-core-tables.sql
+  - include:
+      file: changes/002-account-balances-view.sql
+  - include:
+      file: changes/003-admin-can-delete-programs.sql
