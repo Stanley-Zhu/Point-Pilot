@@ -1,8 +1,9 @@
 # planning docs
 docs/*
 
-# AI files
-CLAUDE.md
+# AI files: CLAUDE.md and .claude/ are shared on purpose so local and cloud sessions
+# use the same setup. Only machine-specific settings stay out.
+.claude/settings.local.json
 
 # Secrets
 .env
