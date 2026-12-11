@@ -29,7 +29,9 @@ review fixes) on the branch that is already checked out, then commit it.
 ## Before you finish
 
 - Run `pytest` from `api/`. The test database must be migrated first (README step 3). Only
-  finish when the whole suite is green. If you cannot get it green, stop and report why.
+  finish when the whole suite is green. If you cannot get it green, do not commit; stop and
+  report why.
+- If you changed `web/`, run `npm run lint` and `npm run build` from `web/`.
 - Commit on the current branch with a clear, descriptive message.
 
 ## Never

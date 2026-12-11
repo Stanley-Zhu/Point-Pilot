@@ -50,7 +50,9 @@ Never push directly to `main`.
 ## Shared Claude Code setup
 
 `CLAUDE.md`, `.claude/agents/` and `.claude/settings.json` are the single source of truth for
-both local and cloud sessions. Don't create same-named copies in `~/.claude/agents/`; they
-would diverge from these. Change these files only through PRs, and `git pull` `main` before
-starting a local session. Machine-specific overrides go in `.claude/settings.local.json`,
-which is gitignored.
+both local and cloud sessions. A same-named copy in `~/.claude/agents/` is shadowed by the
+project one and silently ignored, so it only causes confusion; don't keep one. Change these
+files only through PRs, and `git pull` `main` before starting a local session.
+Machine-specific overrides go in `.claude/settings.local.json`, which is gitignored.
+The deny rules in `.claude/settings.json` only reduce accidents and are easy to get around;
+the GitHub ruleset requiring the `tests` check is what actually protects `main`.
