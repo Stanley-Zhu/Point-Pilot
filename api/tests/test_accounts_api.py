@@ -91,10 +91,18 @@ def test_list_with_no_accounts_is_empty(client: TestClient) -> None:
     assert response.json() == []
 
 
-def test_list_returns_every_account_by_id_with_its_full_shape(client: TestClient) -> None:
+def test_list_returns_every_account_by_id_with_its_full_shape(
+    client: TestClient, db: Session
+) -> None:
     program_id = create_program(client)
-    first = create(client, program_id, member_ref="1234", expires_at="2027-06-30")
+    first = create(client, program_id, expires_at="2027-06-30")
     second = create(client, program_id)
+    # An UPDATE writes a new row version at the end of the table, so without ORDER BY
+    # Postgres would now return the first account last.
+    saved = db.get(Account, first["id"])
+    assert saved is not None
+    saved.member_ref = "1234"
+    db.flush()
 
     response = client.get("/accounts")
 
@@ -115,7 +123,6 @@ def test_list_returns_every_account_by_id_with_its_full_shape(client: TestClient
             "expires_at": None,
         },
     ]
-    assert first["id"] < second["id"]
 
 
 def test_list_includes_closed_accounts_with_their_status(
@@ -162,3 +169,16 @@ def test_get_non_integer_id_is_rejected_before_the_database(client: TestClient) 
     assert response.status_code == 422
     # Pydantic's error shape for the path parameter, not the route's 404 string.
     assert response.json()["detail"][0]["loc"] == ["path", "account_id"]
+
+
+def test_get_id_past_bigint_is_rejected_before_the_database(client: TestClient) -> None:
+    response = client.get(f"/accounts/{2**63}")
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["path", "account_id"]
+
+
+def test_get_id_below_1_is_rejected_before_the_database(client: TestClient) -> None:
+    response = client.get("/accounts/0")
+
+    assert response.status_code == 422

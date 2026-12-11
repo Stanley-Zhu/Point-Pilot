@@ -1,6 +1,8 @@
 """The program catalog: list programs, add new ones, and delete unused ones."""
 
-from fastapi import APIRouter, HTTPException, status
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Path, status
 from psycopg import errors
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -10,6 +12,9 @@ from app.models import Program
 from app.schemas.program import ProgramCreate, ProgramRead
 
 router = APIRouter(prefix="/programs", tags=["programs"])
+
+# ids are BIGINT. An id past its range would fail in Postgres as a 500, so reject it here as a 422.
+ProgramId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
 
 @router.get("")
@@ -40,7 +45,7 @@ def create_program(body: ProgramCreate, db: DbSession) -> ProgramRead:
 
 
 @router.delete("/{program_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_program(program_id: int, db: DbSession) -> None:
+def delete_program(program_id: ProgramId, db: DbSession) -> None:
     program = db.get(Program, program_id)
     if program is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Program {program_id} not found.")
