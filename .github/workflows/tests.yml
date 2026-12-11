@@ -29,7 +29,6 @@ jobs:
     env:
       # The same dev-only credentials as api/.env.example; this database lives only for this run.
       DATABASE_URL: postgresql+psycopg://pointpilot_admin:admin_dev@127.0.0.1:5432/pointpilot
-      MIGRATION_DATABASE_URL: postgresql+psycopg://pointpilot_owner:owner_dev@127.0.0.1:5432/pointpilot
       TEST_DATABASE_URL: postgresql+psycopg://pointpilot_admin:admin_dev@127.0.0.1:5432/pointpilot_test
       TEST_MIGRATION_DATABASE_URL: postgresql+psycopg://pointpilot_owner:owner_dev@127.0.0.1:5432/pointpilot_test
 
@@ -65,8 +64,8 @@ jobs:
 
       # update, roll back, update again: proves every changeset applies and its --rollback works.
       # --network host lets the container reach the Postgres service on 127.0.0.1.
-      # The drift test (models vs. this schema) runs inside pytest below.
-      - name: Migrate test database
+      # tests/test_schema_drift.py, run by pytest below, checks the models still match this schema.
+      - name: Apply changesets
         run: |
           docker run --rm --network host \
             -v "$PWD/db/changelog:/liquibase/changelog:ro" \

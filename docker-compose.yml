@@ -32,7 +32,7 @@ services:
       - ./api/db/changelog:/liquibase/changelog:ro
     environment:
       # Inside the compose network, Postgres is reached by its service name, not 127.0.0.1.
-      # Migrations connect as pointpilot_owner, which owns the schema (same as Alembic today).
+      # Migrations connect as pointpilot_owner, which owns the schema.
       LIQUIBASE_COMMAND_URL: jdbc:postgresql://postgres:5432/pointpilot
       LIQUIBASE_COMMAND_USERNAME: pointpilot_owner
       LIQUIBASE_COMMAND_PASSWORD: owner_dev

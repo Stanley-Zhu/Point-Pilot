@@ -13,11 +13,11 @@ class Settings(BaseSettings):
 
     # The API connects as pointpilot_admin, which has no UPDATE or DELETE on ledger_events.
     database_url: str
-    # Alembic connects as pointpilot_owner, which owns the schema.
-    migration_database_url: str
 
-    # Same two roles, pointed at pointpilot_test. Only pytest reads these, so the API starts without them.
+    # pointpilot_test, read only by pytest, so the API starts without them.
     test_database_url: str | None = None
+    # As pointpilot_owner, which owns the schema: to read databasechangelog and build the drift test's copy.
+    # Liquibase itself connects through docker-compose.yml, not these settings.
     test_migration_database_url: str | None = None
 
 

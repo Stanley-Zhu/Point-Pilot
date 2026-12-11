@@ -1,7 +1,7 @@
 -- Runs once, when the Postgres volume is first created.
 -- Dev-only passwords; the port is bound to localhost in docker-compose.yml.
 
--- Owns the schema and runs Alembic migrations.
+-- Owns the schema and runs Liquibase migrations.
 CREATE ROLE pointpilot_owner LOGIN PASSWORD 'owner_dev';
 
 -- What the API connects as. Table permissions are granted in migrations,
