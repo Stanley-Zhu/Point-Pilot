@@ -68,6 +68,13 @@ def test_delete_unknown_program_is_not_found(client: TestClient) -> None:
     assert response.status_code == 404
 
 
+def test_delete_id_past_bigint_is_rejected_before_the_database(client: TestClient) -> None:
+    response = client.delete(f"/programs/{2**63}")
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["path", "program_id"]
+
+
 def test_program_with_accounts_cannot_be_deleted(client: TestClient, db: Session) -> None:
     program = create(client)
     account = client.post("/accounts", json={"program_id": program["id"], "member_ref": "1234"})
