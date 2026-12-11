@@ -4,7 +4,7 @@ Stanley's decisions about Point Pilot's design, and why. The `pr-reviewer` agent
 before raising design questions and doesn't reopen an entry without a new reason. Add an entry
 when Stanley answers a design question; supersede an entry with a new one instead of deleting it.
 
-Format: `YYYY-MM-DD` (or `YYYY-MM` for older entries)`: decision. Why.`
+Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
 
 - 2026-10: The ledger is append-only; a balance is the sum of an account's events, and undo
   writes a reversal. Why: auditable history, undo, and historical valuation.
