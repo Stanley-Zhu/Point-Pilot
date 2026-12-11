@@ -32,6 +32,7 @@ docker/              Postgres init script (roles and databases), Liquibase image
 docker-compose.yml   Local Postgres, plus Liquibase on demand
 .claude/             Shared Claude Code subagents and settings
 CLAUDE.md            Conventions and feature workflow for Claude Code
+DECISIONS.md         Design decisions and why, read by the PR reviewer
 ```
 
 ## Database roles

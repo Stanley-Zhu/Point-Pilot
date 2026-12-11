@@ -36,26 +36,27 @@ Leave gitignored caches alone.
 ## Challenge the design
 
 Stanley wants his system design choices questioned, not rubber-stamped. Beyond checking that
-the code matches the plan, ask whether the plan is right. This applies to choices in the
-diff, in `README.md`, in `CLAUDE.md` and in the architecture plan, including ones Stanley
-made himself.
+the code matches the design, ask whether the design is right, including choices Stanley made
+himself.
 
-- Look at the data model, API shape and contracts, where logic lives (database vs. code),
-  coupling between layers, failure modes, security, operability, and how the choice will
-  hold up as the roadmap phases land (email ingestion, trip optimizer, alerts).
+- Scope: challenge only choices this diff introduces or depends on (data model, API shape and
+  contracts, where logic lives, coupling, failure modes, security, operability, and how the
+  choice holds up as the README roadmap phases land). Raise at most 3 per review, the most
+  consequential first.
+- Read `DECISIONS.md` first. Don't reopen a recorded decision unless this diff gives a new
+  reason; if you do, name the decision and the new reason.
 - For each challenge, state the choice, the strongest argument against it, a concrete
   alternative, and the trade-off. Say how confident you are and what evidence would change
-  your mind.
-- Don't invent problems or relitigate a recorded decision without a new reason. If a choice
-  holds up, say so in one line.
+  your mind. Don't invent problems; if a choice holds up, say so in one line or not at all.
 - A design challenge is a **BLOCKER** or **SHOULD-FIX** only when it is a real defect (for
   example, data loss or a contract that will break). Otherwise label it **DESIGN QUESTION**:
-  it does not block the merge, but the orchestrator must list it in the PR and report it to
-  Stanley, because the decision is his.
+  it does not affect the verdict or block the merge, but the orchestrator must list it in the
+  PR and report it to Stanley, because the decision is his.
 
 ## Output
 
 List findings, most severe first, each labeled **BLOCKER**, **SHOULD-FIX** or **NIT**, with
-`file:line` and a concrete fix. Put design challenges after them under **DESIGN QUESTION**s. Then give a verdict: **APPROVE** or **REQUEST CHANGES**
-(request changes if there is any blocker or should-fix). Don't pad: no praise, no restating
-the diff, and no findings you have not verified.
+`file:line` and a concrete fix. Then list any **DESIGN QUESTION**s in the format above. Then
+give a verdict: **APPROVE** or **REQUEST CHANGES** (request changes only if there is a
+blocker or should-fix). Don't pad: no praise, no restating the diff, and no findings you have
+not verified.

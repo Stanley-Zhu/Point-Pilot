@@ -1,0 +1,18 @@
+# Design decisions
+
+Stanley's decisions about Point Pilot's design, and why. The `pr-reviewer` agent reads this
+before raising design questions and doesn't reopen an entry without a new reason. Add an entry
+when Stanley answers a design question; supersede an entry with a new one instead of deleting it.
+
+Format: `YYYY-MM-DD: decision. Why.`
+
+- 2026-10: The ledger is append-only; a balance is the sum of an account's events, and undo
+  writes a reversal. Why: auditable history, undo, and historical valuation.
+- 2026-10: Single user for now, with no login and no `user_id`. Why: keeps Phase 1 small; the
+  app runs on a private network.
+- 2026-10: No bank or loyalty-program passwords are ever stored, and no screen-scraping. Why:
+  no credential vault to breach; balances come from manual entry and, later, emails.
+- 2026-11: Liquibase (run in Docker, formatted SQL changesets) replaces Alembic for schema
+  changes; Alembic stays only as a library for the model-drift test.
+- 2026-11: JSON fields are snake_case, matching the Python attribute names (the convention
+  `/programs` and `/accounts` set). The web client adapts to it.

@@ -45,7 +45,8 @@ Subagents never push, open PRs or switch branches.
 5. The orchestrator pushes the branch and opens a PR to `main` describing the change, the
    tests, the review outcome and known follow-ups. Design questions go in their own section
    and are reported to Stanley; the orchestrator does not change the design to answer them
-   without his decision.
+   without his decision. When Stanley answers one, record the decision and its reason in
+   `DECISIONS.md` (through a PR, like any other change).
 6. The orchestrator squash-merges only after the `tests` CI check passes.
 
 Never push directly to `main`.
