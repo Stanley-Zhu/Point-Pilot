@@ -1,4 +1,5 @@
 # Applies the Liquibase changelog and runs the API's pytest suite against a throwaway Postgres.
+# Applies the Liquibase changelog and runs the API's pytest suite against a throwaway Postgres.
 # Required to pass before a PR can merge into main (set in the repo's branch ruleset).
 name: tests
 
