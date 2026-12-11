@@ -1,4 +1,4 @@
-# Runs the API's migrations check and pytest suite against a throwaway Postgres.
+# Applies the Liquibase changelog and runs the API's pytest suite against a throwaway Postgres.
 # Required to pass before a PR can merge into main (set in the repo's branch ruleset).
 name: tests
 
@@ -59,10 +59,23 @@ jobs:
           pip install -r requirements.txt
           pip install -e . --no-deps
 
-      - name: Migrations match the models
+      # The same pinned image as local runs; the build context is the repo root, one folder up.
+      - name: Build Liquibase image
+        run: docker build -f ../docker/liquibase.Dockerfile -t pointpilot-liquibase ..
+
+      # update, roll back, update again: proves every changeset applies and its --rollback works.
+      # --network host lets the container reach the Postgres service on 127.0.0.1.
+      # The drift test (models vs. this schema) runs inside pytest below.
+      - name: Migrate test database
         run: |
-          alembic upgrade head
-          alembic check
+          docker run --rm --network host \
+            -v "$PWD/db/changelog:/liquibase/changelog:ro" \
+            -e LIQUIBASE_COMMAND_URL=jdbc:postgresql://127.0.0.1:5432/pointpilot_test \
+            -e LIQUIBASE_COMMAND_USERNAME=pointpilot_owner \
+            -e LIQUIBASE_COMMAND_PASSWORD=owner_dev \
+            -e LIQUIBASE_SEARCH_PATH=/liquibase/changelog \
+            -e LIQUIBASE_COMMAND_CHANGELOG_FILE=db.changelog-master.yaml \
+            pointpilot-liquibase update-testing-rollback
 
       - name: Tests
         run: pytest
