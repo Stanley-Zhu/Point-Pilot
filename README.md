@@ -10,8 +10,8 @@ A personal travel-points tracker. It treats every points balance you hold as one
 
 | Layer | Tech |
 | --- | --- |
-| API | Python 3.12+, FastAPI, SQLAlchemy 2.0 (sync), Alembic, pydantic-settings |
-| Database | Postgres 16 (Docker) |
+| API | Python 3.12+, FastAPI, SQLAlchemy 2.0 (sync), pydantic-settings |
+| Database | Postgres 16 (Docker), migrated by Liquibase (Docker) |
 | Web | React 19, Vite, TypeScript, TanStack Query |
 | Tests | pytest, run against a real Postgres test database |
 | Tooling | pip + venv, setuptools |
@@ -24,12 +24,12 @@ api/                 FastAPI app (pip project)
   app/models/        SQLAlchemy tables and views
   app/schemas/       Pydantic request/response shapes
   app/routes/        One router per resource
-  migrations/        Alembic migrations
-  tests/             pytest suite
+  db/changelog/      Liquibase changelog: one SQL changeset per schema change
+  tests/             pytest suite, including a drift test (models vs. changelog)
   postman/           Postman collection for the current endpoints
 web/                 React + Vite frontend
-docker/              Postgres init script (roles and databases)
-docker-compose.yml   Local Postgres
+docker/              Postgres init script (roles and databases), Liquibase image
+docker-compose.yml   Local Postgres, plus Liquibase on demand
 ```
 
 ## Database roles
@@ -38,17 +38,18 @@ docker-compose.yml   Local Postgres
 
 | Role | Used by | Can do |
 | --- | --- | --- |
-| `pointpilot_owner` | Alembic | Owns the schema and runs migrations |
+| `pointpilot_owner` | Liquibase | Owns the schema and runs migrations |
 | `pointpilot_admin` | The API | Reads and writes data; has no `UPDATE` or `DELETE` on `ledger_events` |
 
 ## Getting started
 
 Requires Docker, Python 3.12+ and Node.js.
 
-**1. Start Postgres**
+**1. Start Postgres and apply the migrations** (from the repo root)
 
 ```powershell
 docker compose up -d
+docker compose run --rm liquibase update
 ```
 
 **2. Set up the API** (from `api/`)
@@ -58,13 +59,20 @@ py -3.12 -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 copy .env.example .env   # then fill in the database URLs
-alembic upgrade head
 dev                      # runs uvicorn with reload on http://127.0.0.1:8000
 ```
 
 Interactive API docs are at http://127.0.0.1:8000/docs.
 
-**3. Run the tests** (from `api/`, with the venv active)
+**3. Run the tests**
+
+Migrate the test database first (from the repo root). This applies each pending changeset, rolls it back, and applies it again:
+
+```powershell
+docker compose run --rm liquibase update-testing-rollback --url=jdbc:postgresql://postgres:5432/pointpilot_test
+```
+
+Then, from `api/` with the venv active:
 
 ```powershell
 pytest
