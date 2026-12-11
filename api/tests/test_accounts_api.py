@@ -82,3 +82,83 @@ def test_status_in_the_body_is_ignored(client: TestClient) -> None:
     account = create(client, create_program(client), status="closed")
 
     assert account["status"] == "active"
+
+
+def test_list_with_no_accounts_is_empty(client: TestClient) -> None:
+    response = client.get("/accounts")
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_list_returns_every_account_by_id_with_its_full_shape(client: TestClient) -> None:
+    program_id = create_program(client)
+    first = create(client, program_id, member_ref="1234", expires_at="2027-06-30")
+    second = create(client, program_id)
+
+    response = client.get("/accounts")
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "id": first["id"],
+            "program_id": program_id,
+            "member_ref": "1234",
+            "status": "active",
+            "expires_at": "2027-06-30",
+        },
+        {
+            "id": second["id"],
+            "program_id": program_id,
+            "member_ref": None,
+            "status": "active",
+            "expires_at": None,
+        },
+    ]
+    assert first["id"] < second["id"]
+
+
+def test_list_includes_closed_accounts_with_their_status(
+    client: TestClient, db: Session
+) -> None:
+    account = create(client, create_program(client))
+    # No close endpoint yet, so set the status on the row directly.
+    saved = db.get(Account, account["id"])
+    assert saved is not None
+    saved.status = "closed"
+    db.flush()
+
+    response = client.get("/accounts")
+
+    assert [(a["id"], a["status"]) for a in response.json()] == [(account["id"], "closed")]
+
+
+def test_get_returns_the_account_with_its_full_shape(client: TestClient) -> None:
+    program_id = create_program(client)
+    account = create(client, program_id, member_ref="1234", expires_at="2027-06-30")
+
+    response = client.get(f"/accounts/{account['id']}")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": account["id"],
+        "program_id": program_id,
+        "member_ref": "1234",
+        "status": "active",
+        "expires_at": "2027-06-30",
+    }
+
+
+def test_get_unknown_account_is_not_found(client: TestClient) -> None:
+    response = client.get("/accounts/999999")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Account 999999 not found."
+
+
+def test_get_non_integer_id_is_rejected_before_the_database(client: TestClient) -> None:
+    response = client.get("/accounts/abc")
+
+    assert response.status_code == 422
+    # Pydantic's error shape for the path parameter, not the route's 404 string.
+    assert response.json()["detail"][0]["loc"] == ["path", "account_id"]

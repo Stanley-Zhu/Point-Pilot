@@ -1,7 +1,8 @@
-"""Loyalty accounts: one row per account you hold in a program."""
+"""Loyalty accounts: one row per account you hold in a program. List, read one, and add."""
 
 from fastapi import APIRouter, HTTPException, status
 from psycopg import errors
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.db import DbSession
@@ -9,6 +10,25 @@ from app.models import Account
 from app.schemas.account import AccountCreate, AccountRead
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
+
+
+@router.get("")
+def list_accounts(db: DbSession) -> list[AccountRead]:
+    """Every account, closed ones included, ordered by id.
+
+    Single-user for now, so "the user's accounts" is every row. Closed accounts stay in the
+    list with their status, as on /balances, so an account is never hidden by closing it.
+    """
+    accounts = db.scalars(select(Account).order_by(Account.id))
+    return [AccountRead.model_validate(account) for account in accounts]
+
+
+@router.get("/{account_id}")
+def get_account(account_id: int, db: DbSession) -> AccountRead:
+    account = db.get(Account, account_id)
+    if account is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Account {account_id} not found.")
+    return AccountRead.model_validate(account)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
