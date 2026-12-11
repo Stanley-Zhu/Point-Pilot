@@ -75,10 +75,34 @@ def test_returns_the_account_with_its_program_and_points(client: TestClient, db:
     ]
 
 
-def test_account_with_no_events_has_zero_points(client: TestClient, db: Session) -> None:
-    add_account(db, add_program(db, "World of Hyatt"))
+def test_account_with_no_events_has_zero_points_and_null_optionals(
+    client: TestClient, db: Session
+) -> None:
+    hyatt = add_program(db, "World of Hyatt")
+    account = add_account(db, hyatt)
 
-    assert [a["points"] for a in get_balances(client)] == [0]
+    assert get_balances(client) == [
+        {
+            "account_id": account.id,
+            "program_id": hyatt.id,
+            "program_name": "World of Hyatt",
+            "program_kind": "hotel",
+            "currency_name": "points",
+            "member_ref": None,
+            "status": "active",
+            "expires_at": None,
+            "expiry_rule": None,
+            "points": 0,
+        }
+    ]
+
+
+def test_a_negative_balance_is_returned_as_is(client: TestClient, db: Session) -> None:
+    # Not clamped to 0: a negative sum means the ledger is missing an event, and that should show.
+    account = add_account(db, add_program(db, "World of Hyatt"))
+    add_event(db, account, "adjust", -500)
+
+    assert [a["points"] for a in get_balances(client)] == [-500]
 
 
 def test_points_are_the_sum_of_the_ledger(client: TestClient, db: Session) -> None:

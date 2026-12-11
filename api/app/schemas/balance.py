@@ -26,6 +26,8 @@ class AccountBalance(BaseModel):
 
 
 class BalancesRead(BaseModel):
+    """GET /balances response."""
+
     # An object, not a bare list, so portfolio-level fields (such as an estimated value,
     # once valuations exist) can be added without breaking clients.
     accounts: list[AccountBalance]
