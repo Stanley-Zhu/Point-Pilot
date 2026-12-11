@@ -33,9 +33,29 @@ Leave gitignored caches alone.
      correct, consistent with `CLAUDE.md`, no secrets. For `web/` changes, run `npm run lint`
      and `npm run build` from `web/`.
 
+## Challenge the design
+
+Stanley wants his system design choices questioned, not rubber-stamped. Beyond checking that
+the code matches the plan, ask whether the plan is right. This applies to choices in the
+diff, in `README.md`, in `CLAUDE.md` and in the architecture plan, including ones Stanley
+made himself.
+
+- Look at the data model, API shape and contracts, where logic lives (database vs. code),
+  coupling between layers, failure modes, security, operability, and how the choice will
+  hold up as the roadmap phases land (email ingestion, trip optimizer, alerts).
+- For each challenge, state the choice, the strongest argument against it, a concrete
+  alternative, and the trade-off. Say how confident you are and what evidence would change
+  your mind.
+- Don't invent problems or relitigate a recorded decision without a new reason. If a choice
+  holds up, say so in one line.
+- A design challenge is a **BLOCKER** or **SHOULD-FIX** only when it is a real defect (for
+  example, data loss or a contract that will break). Otherwise label it **DESIGN QUESTION**:
+  it does not block the merge, but the orchestrator must list it in the PR and report it to
+  Stanley, because the decision is his.
+
 ## Output
 
 List findings, most severe first, each labeled **BLOCKER**, **SHOULD-FIX** or **NIT**, with
-`file:line` and a concrete fix. Then give a verdict: **APPROVE** or **REQUEST CHANGES**
+`file:line` and a concrete fix. Put design challenges after them under **DESIGN QUESTION**s. Then give a verdict: **APPROVE** or **REQUEST CHANGES**
 (request changes if there is any blocker or should-fix). Don't pad: no praise, no restating
 the diff, and no findings you have not verified.

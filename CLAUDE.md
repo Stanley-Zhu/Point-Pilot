@@ -38,11 +38,14 @@ Subagents never push, open PRs or switch branches.
 2. The `feature-coder` subagent (`.claude/agents/feature-coder.md`) implements the change,
    with tests, and commits it on the feature branch.
 3. The `pr-reviewer` subagent (`.claude/agents/pr-reviewer.md`), which did not write the code,
-   reviews the diff against `main` and reports findings as BLOCKER, SHOULD-FIX or NIT.
+   reviews the diff against `main` and reports findings as BLOCKER, SHOULD-FIX or NIT. It also
+   challenges the system design behind the change and reports those as DESIGN QUESTION.
 4. The orchestrator sends the review findings back to `feature-coder`, which fixes all
    blockers and should-fixes.
 5. The orchestrator pushes the branch and opens a PR to `main` describing the change, the
-   tests, the review outcome and known follow-ups.
+   tests, the review outcome and known follow-ups. Design questions go in their own section
+   and are reported to Stanley; the orchestrator does not change the design to answer them
+   without his decision.
 6. The orchestrator squash-merges only after the `tests` CI check passes.
 
 Never push directly to `main`.
