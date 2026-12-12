@@ -30,8 +30,8 @@ Leave gitignored caches alone.
    - `README.md` accuracy, especially the API table and repo layout.
    - The contract with `web/src`: field names, shapes and status codes the frontend relies on.
    - CI, tooling and agent/config changes (`.github/`, `.claude/`, `CLAUDE.md`, `docker/`):
-     correct, consistent with `CLAUDE.md`, no secrets. For `web/` changes, run `npm run lint`
-     and `npm run build` from `web/`.
+     correct, consistent with `CLAUDE.md`, no secrets. For `web/` changes, run `npm run lint`,
+     `npm test` and `npm run build` from `web/`.
 
 ## Challenge the design
 

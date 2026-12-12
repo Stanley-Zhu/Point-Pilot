@@ -1,5 +1,5 @@
 /* Page-level base and color tokens (same palette as the Balance Cards artifact).
-   Component styles live in styles/dashboard.css. */
+   Component styles live in styles/ (layout.css for the shared frame, one file per page). */
 :root {
   --bg: #fafaf9;
   --ink: #171717;

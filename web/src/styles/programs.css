@@ -1,0 +1,37 @@
+/* Programs page. The frame, page header, links and states are in layout.css. */
+/* Scrolls sideways on a narrow screen instead of squeezing or overflowing the page. */
+.point-pilot-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.point-pilot-table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.point-pilot-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+.point-pilot-table caption {
+  caption-side: top;
+  text-align: left;
+  padding: 14px 16px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.point-pilot-table th,
+.point-pilot-table td {
+  padding: 12px 16px;
+  text-align: left;
+  vertical-align: top;
+}
+.point-pilot-table thead th {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.8rem;
+  border-bottom: 1px solid var(--line);
+}
+.point-pilot-table tbody th { font-weight: 500; }
+.point-pilot-table tbody tr + tr > * { border-top: 1px solid var(--line); }
+.point-pilot-muted { color: var(--muted); }

@@ -12,7 +12,7 @@ A personal travel-points tracker. It treats every points balance you hold as one
 | --- | --- |
 | API | Python 3.12+, FastAPI, SQLAlchemy 2.0 (sync), pydantic-settings |
 | Database | Postgres 16 (Docker), migrated by Liquibase (Docker) |
-| Web | React 19, Vite, TypeScript, TanStack Query |
+| Web | React 19, Vite, TypeScript, TanStack Query, React Router |
 | Tests | pytest, run against a real Postgres test database; Vitest and Testing Library for the web |
 | Tooling | pip + venv, setuptools |
 | Planned | Redis 7 + RQ worker, Gmail API, Claude API (structured outputs), openapi-typescript client |
@@ -88,7 +88,7 @@ npm install
 npm run dev     # http://localhost:5173
 ```
 
-The dev server proxies `/balances` and `/health` to the API at http://127.0.0.1:8000, so start the API first (step 2); the API needs no CORS setup. `VITE_API_URL` points the web app at an API on another origin instead, but that only works once the API allows CORS, which isn't set up yet; without it the browser blocks the request and the page shows its error state. To see the dashboard with no API at all, use the built-in sample data:
+The app has two pages: the dashboard at `/` and the program catalog at `/programs`. It calls the API as `/api/<path>`, and the dev server strips the `/api` prefix and forwards the request to the API at http://127.0.0.1:8000, so start the API first (step 2); the API needs no CORS setup. The prefix keeps API paths apart from same-named pages, so refreshing `/programs` loads the app, not JSON. `VITE_API_URL` points the web app at an API root on another origin instead (with no `/api`), but that only works once the API allows CORS, which isn't set up yet; without it the browser blocks the request and the page shows its error state. To see the app with no API at all, use the built-in sample data:
 
 ```powershell
 $env:VITE_USE_SAMPLE = "true"; npm run dev
