@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from "react";
-import { USE_SAMPLE, useBalances, type AccountBalance } from "../api/balances";
+import { useBalances, type AccountBalance } from "../api/balances";
+import { USE_SAMPLE } from "../api/client";
 import {
-  KIND_LABEL,
   expiryTag,
   formatAccountCount,
   formatPoints,
@@ -9,6 +9,7 @@ import {
   sortAccounts,
   totalPoints,
 } from "../lib/balanceDisplay";
+import { KIND_LABEL } from "../lib/programDisplay";
 import "../styles/dashboard.css";
 
 /* Requires a <QueryClientProvider> above it. */
@@ -127,12 +128,11 @@ export default function DashboardPage() {
     </p>
   );
 
+  // AppLayout supplies the page frame and <main>.
   return (
-    <div className="point-pilot">
-      <main className="point-pilot-main">
-        {refreshError}
-        {body}
-      </main>
-    </div>
+    <>
+      {refreshError}
+      {body}
+    </>
   );
 }

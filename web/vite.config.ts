@@ -9,8 +9,6 @@ if (process.env.VITEST) {
   process.env.TZ = 'America/New_York'
 }
 
-// The dev server forwards API paths to the local API, so the browser stays same-origin
-// and the API needs no CORS setup. Add a path here when the web app starts calling it.
 const API_TARGET = 'http://127.0.0.1:8000'
 
 // https://vite.dev/config/
@@ -18,8 +16,19 @@ export default defineConfig({
   plugins: [react()],
   server: {
     proxy: {
-      '/balances': API_TARGET,
-      '/health': API_TARGET,
+      /*
+       * The web app calls the API as /api/<path> (see src/api/client.ts); the dev server strips
+       * the prefix and forwards to the API, so the browser stays same-origin and the API needs
+       * no CORS setup. A prefix, rather than proxying /programs and /balances directly, because
+       * SPA routes share those names: a refresh on /programs must get index.html, and a path
+       * split is exact, where telling the two apart by the Accept header would be a guess.
+       * It also means new endpoints need no entry here. `vite preview` reuses this proxy.
+       */
+      // Trailing slash so only /api/... matches, not an SPA path like /apiary.
+      '/api/': {
+        target: API_TARGET,
+        rewrite: (path) => path.replace(/^\/api/, ''),
+      },
     },
   },
   test: {

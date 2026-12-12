@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { USE_SAMPLE, getJson } from "./client";
+import type { ProgramKind } from "./programs";
 
 /* Mirrors api/app/schemas/balance.py (AccountBalance, BalancesRead). Fields stay snake_case,
  * as the API sends them, so there is no mapping layer to drift out of sync. */
-
-// Mirrors ProgramKind in api/app/schemas/program.py (ck_programs_kind).
-export type ProgramKind = "bank" | "hotel" | "airline" | "other";
 
 // Mirrors AccountStatus in api/app/schemas/account.py (ck_accounts_status).
 export type AccountStatus = "active" | "closed";
@@ -28,11 +27,6 @@ export interface BalancesRead {
   accounts: AccountBalance[];
 }
 
-// Empty by default so requests stay same-origin and go through the Vite dev proxy. Setting it
-// to another origin needs CORS on the API, which isn't set up yet; the browser blocks it.
-const API_BASE: string = import.meta.env.VITE_API_URL ?? "";
-export const USE_SAMPLE: boolean = import.meta.env.VITE_USE_SAMPLE === "true";
-
 export async function fetchBalances(): Promise<BalancesRead> {
   if (USE_SAMPLE) {
     // Dynamic import keeps the sample data out of the main bundle when it isn't used.
@@ -40,11 +34,7 @@ export async function fetchBalances(): Promise<BalancesRead> {
     return sampleBalances();
   }
 
-  const res = await fetch(`${API_BASE}/balances`, {
-    headers: { Accept: "application/json" },
-  });
-  if (!res.ok) throw new Error(`Request failed (${res.status}) for /balances`);
-  return (await res.json()) as BalancesRead;
+  return getJson<BalancesRead>("/balances");
 }
 
 export function useBalances() {

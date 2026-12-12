@@ -1,14 +1,7 @@
-import type { AccountBalance, ProgramKind } from "../api/balances";
+import type { AccountBalance } from "../api/balances";
 
 const DAY_MS = 86_400_000;
 const nf = new Intl.NumberFormat("en-US");
-
-export const KIND_LABEL: Record<ProgramKind, string> = {
-  bank: "Bank",
-  hotel: "Hotel",
-  airline: "Airline",
-  other: "Other",
-};
 
 export function formatPoints(n: number): string {
   return nf.format(n);
