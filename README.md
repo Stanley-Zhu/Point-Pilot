@@ -88,6 +88,8 @@ npm install
 npm run dev
 ```
 
+The dev server proxies `/api/*` to the API on http://127.0.0.1:8000. Set `VITE_USE_SAMPLE=true` to run it without the API. See `web/README.md`.
+
 ## API
 
 | Endpoint | Purpose |
