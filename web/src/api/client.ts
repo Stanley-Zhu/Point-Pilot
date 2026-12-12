@@ -1,8 +1,9 @@
 /* Thin fetch wrapper for the Point Pilot API. */
 
 // Defaults to /api so the dev server (and any reverse proxy) can route API calls by prefix,
-// keeping them apart from SPA paths such as /ledger. See vite.config.ts.
-const BASE_URL = (import.meta.env.VITE_API_URL ?? "/api").replace(/\/+$/, "");
+// keeping them apart from SPA paths such as /ledger. `||` so an empty VITE_API_URL falls back
+// too. See vite.config.ts.
+const BASE_URL = (import.meta.env.VITE_API_URL || "/api").replace(/\/+$/, "");
 
 /** One entry of FastAPI's 422 validation `detail` list. */
 export interface ValidationIssue {
@@ -34,13 +35,26 @@ export class ApiError extends Error {
   }
 }
 
+function isValidationIssue(item: unknown): item is ValidationIssue {
+  return (
+    typeof item === "object" &&
+    item !== null &&
+    typeof (item as { msg?: unknown }).msg === "string"
+  );
+}
+
 async function readDetail(res: Response): Promise<ErrorDetail | null> {
   // Error bodies are not guaranteed to be FastAPI JSON (a proxy can answer with HTML or
-  // nothing), so a body that doesn't parse just means "no detail".
+  // nothing), so a body that doesn't parse, or a detail of any other shape, means "no detail"
+  // and the message falls back to "Request failed (status)".
   try {
     const body: unknown = await res.json();
     if (body && typeof body === "object" && "detail" in body) {
-      return (body as { detail: ErrorDetail }).detail;
+      const detail: unknown = (body as { detail: unknown }).detail;
+      if (typeof detail === "string") return detail;
+      if (Array.isArray(detail) && detail.length > 0 && detail.every(isValidationIssue)) {
+        return detail;
+      }
     }
   } catch {
     // Fall through.

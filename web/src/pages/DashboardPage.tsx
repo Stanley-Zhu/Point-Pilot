@@ -39,6 +39,8 @@ function expiryTag(a: AccountBalance): Tag | null {
   if (a.status === "closed" || !a.expires_at) return null;
 
   const days = daysUntil(a.expires_at);
+  // A malformed date gives NaN, which would otherwise slip past every comparison below.
+  if (!Number.isFinite(days)) return null;
   if (days < 0) {
     return { text: "Past expiry date. Verify this balance.", warn: true };
   }
@@ -149,9 +151,7 @@ export default function DashboardPage() {
       <div className="point-pilot-state">
         <b>No accounts yet.</b>
         <span>Add a program and an account in it to get started.</span>
-        <a className="point-pilot-link" href="/programs">
-          Add your first program
-        </a>
+        <span>Until the Programs page lands, use POST /programs and then POST /accounts.</span>
       </div>
     );
   } else {

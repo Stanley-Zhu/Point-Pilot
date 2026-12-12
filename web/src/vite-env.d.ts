@@ -1,6 +1,12 @@
 /// <reference types="vite/client" />
 
-// Typed so a misspelled VITE_ variable is a compile error instead of a silent undefined.
+// strictImportMetaEnv drops Vite's catch-all `[key: string]: any` on import.meta.env, so reading
+// a variable not declared below (a misspelled VITE_ name, say) is a compile error instead of a
+// silent undefined.
+interface ViteTypeOptions {
+  strictImportMetaEnv: unknown
+}
+
 interface ImportMetaEnv {
   /** API base URL. Defaults to /api, which the Vite dev and preview servers proxy. */
   readonly VITE_API_URL?: string

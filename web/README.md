@@ -28,6 +28,11 @@ proxy `/api/*` to `http://127.0.0.1:8000` and strip the prefix, so the API sees 
 The prefix keeps API paths apart from app routes of the same name, such as `/programs` or
 `/ledger`. See `vite.config.ts`.
 
+Outside the dev and preview servers, serve the API from the same origin as the app, behind a
+reverse proxy that forwards `/api/*` to the API and strips the prefix. The API has no CORS
+middleware, so a browser blocks responses from an API on a different origin. If a separate
+origin is ever needed, adding `CORSMiddleware` to the API is a follow-up.
+
 ## Environment variables
 
 Copy `.env.example` to `.env.local` (gitignored) to set them. They are typed in
@@ -35,7 +40,7 @@ Copy `.env.example` to `.env.local` (gitignored) to set them. They are typed in
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `VITE_API_URL` | `/api` | API base URL. Set it only when the API is served somewhere other than the proxy. |
+| `VITE_API_URL` | `/api` | API base URL; empty also means `/api`. Keep it a same-origin path (for example `/points-api`), since the API has no CORS. |
 | `VITE_USE_SAMPLE` | unset | `true` renders built-in sample data with no API running. |
 
 ## Sample mode
