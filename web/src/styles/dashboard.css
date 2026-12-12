@@ -1,4 +1,5 @@
 /* Dashboard only. The frame, page header, links and states are in layout.css. */
+
 /* Card grid: cards separated by 1px hairlines */
 .point-pilot-grid {
   display: grid;
@@ -16,7 +17,7 @@
   padding: 22px;
   background: var(--bg);
 }
-/* Dimmed, not hidden: points left in a closed account still count. */
+/* Dimmed, not hidden: a closed account can still hold points worth knowing about. */
 .point-pilot-card-closed { color: var(--muted); }
 
 .point-pilot-top { display: flex; justify-content: space-between; gap: 8px; font-size: 0.9rem; }
