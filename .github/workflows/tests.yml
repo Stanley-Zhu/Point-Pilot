@@ -1,4 +1,5 @@
-# Applies the Liquibase changelog and runs the API's pytest suite against a throwaway Postgres.
+# Lints, tests and builds the web app, then applies the Liquibase changelog and runs the API's
+# pytest suite against a throwaway Postgres.
 # Required to pass before a PR can merge into main (set in the repo's branch ruleset).
 name: tests
 
@@ -9,6 +10,8 @@ on:
     branches: [main]
 
 jobs:
+  # One job on purpose: the ruleset requires the check named "tests", so web checks in a
+  # separate job would not block a merge.
   tests:
     runs-on: ubuntu-latest
 
@@ -38,6 +41,30 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      # Web checks run first: they need no database, so a web failure shows up fast.
+      # web/package.json pins no Node version, so this uses the current LTS.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci
+        working-directory: web
+
+      - name: Lint web
+        run: npm run lint
+        working-directory: web
+
+      - name: Test web
+        run: npm test
+        working-directory: web
+
+      - name: Build web
+        run: npm run build
+        working-directory: web
 
       - uses: actions/setup-python@v5
         with:

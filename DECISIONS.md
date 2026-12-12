@@ -17,3 +17,6 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   inspector. Why: not recorded yet; Stanley to fill in.
 - 2026-11: JSON fields are snake_case, matching the Python attribute names (the convention
   `/programs` and `/accounts` set). The web client adapts to it.
+- 2026-12-12: Web lint, tests and build run as steps inside the required `tests` CI job.
+  Why: the `tests` check is what protects main, and a separate job would not be required by
+  the ruleset.
