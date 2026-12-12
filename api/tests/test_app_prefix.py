@@ -32,4 +32,3 @@ def test_docs_oauth2_redirect_is_served_under_the_prefix(client: TestClient) -> 
 
     assert "/pointpilot/docs/oauth2-redirect" in docs.text
     assert redirect.status_code == 200
-

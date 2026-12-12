@@ -31,5 +31,5 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-# After every route is on `api`: include_router copies routes when called, so later ones would be missed.
+# Included last, after every route is on `api`, so the result never depends on how include_router works.
 app.include_router(api)
