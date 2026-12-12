@@ -1,4 +1,4 @@
-"""The /balances route, called over HTTP through TestClient.
+"""The /pointpilot/balances route, called over HTTP through TestClient.
 
 There is no POST /events yet, so tests write ledger events through the session directly.
 """
@@ -42,13 +42,13 @@ def add_event(db: Session, account: Account, kind: str, points: int, **fields: o
 
 
 def get_balances(client: TestClient) -> list[dict[str, Any]]:
-    response = client.get("/balances")
+    response = client.get("/pointpilot/balances")
     assert response.status_code == 200, response.text
     return response.json()["accounts"]
 
 
 def test_no_accounts_returns_an_empty_list(client: TestClient) -> None:
-    response = client.get("/balances")
+    response = client.get("/pointpilot/balances")
 
     assert response.status_code == 200
     assert response.json() == {"accounts": []}

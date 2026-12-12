@@ -1,18 +1,30 @@
 /* Shared by every resource module in src/api/, so they all reach the API the same way. */
 
 /*
- * By default requests go same-origin under /api, which the Vite dev proxy strips before
- * forwarding to the API (see vite.config.ts). The prefix keeps API paths apart from SPA
- * routes such as /programs. VITE_API_URL points straight at an API root instead, unprefixed,
- * but another origin needs CORS on the API, which isn't set up yet; until then the browser
- * blocks the request and the page shows its error state.
+ * The API serves everything under /pointpilot (see api/app/main.py). By default requests go
+ * same-origin, and the Vite dev proxy forwards /pointpilot/... to the API unchanged (see
+ * vite.config.ts). VITE_API_URL is just the API's origin, such as http://127.0.0.1:8000, with
+ * the prefix still added here; but another origin needs CORS on the API, which isn't set up
+ * yet, so until then the browser blocks the request and the page shows its error state.
  */
-export const API_BASE: string = import.meta.env.VITE_API_URL ?? "/api";
+const API_PREFIX = "/pointpilot";
+
 export const USE_SAMPLE: boolean = import.meta.env.VITE_USE_SAMPLE === "true";
+
+/**
+ * The full URL for an API path such as "/programs". `||`, not `??`, so an empty VITE_API_URL=
+ * (easy to leave in a .env file) counts as unset and the request stays same-origin.
+ */
+export function apiUrl(path: string, origin: string | undefined = import.meta.env.VITE_API_URL): string {
+  return `${origin || ""}${API_PREFIX}${path}`;
+}
+
+/** The API's interactive docs, served by the API itself, not by the web app. */
+export const API_DOCS_URL: string = apiUrl("/docs");
 
 /** GET an API path such as "/programs" and parse the JSON body; throws on a non-2xx status. */
 export async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(apiUrl(path), {
     headers: { Accept: "application/json" },
   });
   if (!res.ok) throw new Error(`Request failed (${res.status}) for ${path}`);

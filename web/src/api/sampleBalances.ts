@@ -31,7 +31,7 @@ function withProgram(account: SampleAccount): AccountBalance {
   };
 }
 
-/** Sample GET /balances response for VITE_USE_SAMPLE=true, in the API's real shape. */
+/** Sample GET /pointpilot/balances response for VITE_USE_SAMPLE=true, in the API's real shape. */
 export function sampleBalances(): BalancesRead {
   const accounts: SampleAccount[] = [
     {

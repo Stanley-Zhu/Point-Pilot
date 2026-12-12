@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from "react";
 import { useBalances, type AccountBalance } from "../api/balances";
-import { USE_SAMPLE } from "../api/client";
+import { API_DOCS_URL, USE_SAMPLE } from "../api/client";
 import {
   expiryTag,
   formatAccountCount,
@@ -95,8 +95,11 @@ export default function DashboardPage() {
         <b>No accounts yet.</b>
         <span>
           There's no form for this yet. Add a program with <code>POST /programs</code>, then an
-          account with <code>POST /accounts</code>, from the API docs at{" "}
-          <code>http://127.0.0.1:8000/docs</code>.
+          account with <code>POST /accounts</code>, from the{" "}
+          <a className="point-pilot-link" href={API_DOCS_URL}>
+            API docs
+          </a>
+          .
         </span>
       </div>
     );

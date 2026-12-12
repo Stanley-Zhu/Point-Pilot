@@ -54,13 +54,13 @@ describe("ProgramsPage", () => {
     expect(screen.getByText("Loading programs…")).toBeTruthy();
   });
 
-  it("requests the programs through the /api prefix the dev proxy forwards", async () => {
+  it("requests the programs under the /pointpilot prefix the dev proxy forwards", async () => {
     const fetchMock = mockFetchJson([]);
 
     renderPage();
 
     await vi.waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/api/programs", expect.anything())
+      expect(fetchMock).toHaveBeenCalledWith("/pointpilot/programs", expect.anything())
     );
   });
 
@@ -105,6 +105,15 @@ describe("ProgramsPage", () => {
 
     expect(await screen.findByText("No programs yet.")).toBeTruthy();
     expect(screen.getByText("POST /programs")).toBeTruthy();
+  });
+
+  it("links the empty state to the API docs under /pointpilot", async () => {
+    mockFetchJson([]);
+
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "API docs" });
+    expect(link.getAttribute("href")).toBe("/pointpilot/docs");
   });
 
   it("shows a table row per program with its kind label, currency and expiry rule", async () => {

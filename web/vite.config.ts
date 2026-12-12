@@ -17,22 +17,26 @@ export default defineConfig({
   server: {
     proxy: {
       /*
-       * The web app calls the API as /api/<path> (see src/api/client.ts); the dev server strips
-       * the prefix and forwards to the API, so the browser stays same-origin and the API needs
-       * no CORS setup. A prefix, rather than proxying /programs and /balances directly, because
-       * SPA routes share those names: a refresh on /programs must get index.html, and a path
-       * split is exact, where telling the two apart by the Accept header would be a guess.
-       * It also means new endpoints need no entry here. `vite preview` reuses this proxy.
+       * The API serves everything under /pointpilot (see api/app/main.py), so one rule forwards
+       * every API path unchanged and new endpoints need no entry here. The browser stays
+       * same-origin, so the API needs no CORS setup. SPA routes such as /programs never start
+       * with /pointpilot/, so a refresh on them still gets index.html. `vite preview` reuses
+       * this proxy.
        */
-      // Trailing slash so only /api/... matches, not an SPA path like /apiary.
-      '/api/': {
-        target: API_TARGET,
-        rewrite: (path) => path.replace(/^\/api/, ''),
-      },
+      // Trailing slash so only /pointpilot/... matches, never a page path that merely starts
+      // with the same letters.
+      '/pointpilot/': API_TARGET,
     },
   },
   test: {
     // Pure helpers run in node; component tests opt into jsdom per file.
     environment: 'node',
+    // Vitest loads web/.env* like the dev server does, so a developer's .env.local with
+    // VITE_API_URL or VITE_USE_SAMPLE=true would change the URLs the fetch-mocked tests expect,
+    // or skip fetch entirely. Pin them so tests always use the default same-origin API.
+    env: {
+      VITE_API_URL: '',
+      VITE_USE_SAMPLE: 'false',
+    },
   },
 })

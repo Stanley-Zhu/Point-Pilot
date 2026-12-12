@@ -65,7 +65,7 @@ copy .env.example .env   # then fill in the database URLs
 dev                      # runs uvicorn with reload on http://127.0.0.1:8000
 ```
 
-Interactive API docs are at http://127.0.0.1:8000/docs.
+Interactive API docs are at http://127.0.0.1:8000/pointpilot/docs.
 
 **3. Run the tests**
 
@@ -88,7 +88,7 @@ npm install
 npm run dev     # http://localhost:5173
 ```
 
-The app has two pages: the dashboard at `/` and the program catalog at `/programs`. It calls the API as `/api/<path>`, and the dev server strips the `/api` prefix and forwards the request to the API at http://127.0.0.1:8000, so start the API first (step 2); the API needs no CORS setup. The prefix keeps API paths apart from same-named pages, so refreshing `/programs` loads the app, not JSON. `VITE_API_URL` points the web app at an API root on another origin instead (with no `/api`), but that only works once the API allows CORS, which isn't set up yet; without it the browser blocks the request and the page shows its error state. To see the app with no API at all, use the built-in sample data:
+The app has two pages: the dashboard at `/` and the program catalog at `/programs`. The API serves everything under `/pointpilot`, and the dev server forwards `/pointpilot/...` requests unchanged to the API at http://127.0.0.1:8000, so start the API first (step 2); the API needs no CORS setup. The API docs open from the app too, at `/pointpilot/docs`. Because page paths never start with `/pointpilot/`, refreshing `/programs` loads the app, not JSON. `VITE_API_URL` points the web app at the API's origin instead (such as `http://127.0.0.1:8000`, without `/pointpilot`; the app adds it), but that only works once the API allows CORS, which isn't set up yet; without it the browser blocks the request and the page shows its error state. To see the app with no API at all, use the built-in sample data:
 
 ```powershell
 $env:VITE_USE_SAMPLE = "true"; npm run dev
@@ -105,16 +105,18 @@ npm run build
 
 ## API
 
+Every path is under `/pointpilot`, including `/health` and the docs; nothing is served at the root.
+
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /health` | Smoke check; doesn't touch the database |
-| `GET /programs` | List the program catalog |
-| `POST /programs` | Add a program (409 if the name already exists) |
-| `DELETE /programs/{id}` | Delete a program that has no accounts |
-| `POST /accounts` | Add a loyalty account to a program (409 if the program already has an active account; closed ones don't count) |
-| `GET /accounts` | List every account, closed ones included, ordered by id |
-| `GET /accounts/{id}` | One account's details (404 if it does not exist) |
-| `GET /balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |
+| `GET /pointpilot/health` | Smoke check; doesn't touch the database |
+| `GET /pointpilot/programs` | List the program catalog |
+| `POST /pointpilot/programs` | Add a program (409 if the name already exists) |
+| `DELETE /pointpilot/programs/{id}` | Delete a program that has no accounts |
+| `POST /pointpilot/accounts` | Add a loyalty account to a program (409 if the program already has an active account; closed ones don't count) |
+| `GET /pointpilot/accounts` | List every account, closed ones included, ordered by id |
+| `GET /pointpilot/accounts/{id}` | One account's details (404 if it does not exist) |
+| `GET /pointpilot/balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |
 
 The rest of the Phase 1a endpoints (ledger, events, snapshots, CSV import) are planned.
 

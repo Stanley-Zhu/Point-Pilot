@@ -52,6 +52,16 @@ describe("DashboardPage", () => {
     expect(screen.getByText("Loading balances…")).toBeTruthy();
   });
 
+  it("requests the balances under the /pointpilot prefix the dev proxy forwards", async () => {
+    const fetchMock = mockFetchJson({ accounts: [] });
+
+    renderPage();
+
+    await vi.waitFor(() =>
+      expect(fetchMock).toHaveBeenCalledWith("/pointpilot/balances", expect.anything())
+    );
+  });
+
   it("shows an error with a retry button when the request fails", async () => {
     mockFetchJson({ detail: "boom" }, 500);
 
@@ -104,6 +114,15 @@ describe("DashboardPage", () => {
 
     expect(await screen.findByText("No accounts yet.")).toBeTruthy();
     expect(screen.getByText("POST /accounts")).toBeTruthy();
+  });
+
+  it("links the empty state to the API docs under /pointpilot", async () => {
+    mockFetchJson({ accounts: [] });
+
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "API docs" });
+    expect(link.getAttribute("href")).toBe("/pointpilot/docs");
   });
 
   it("shows each account's points and currency on its card", async () => {

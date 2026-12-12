@@ -1,16 +1,33 @@
 """FastAPI entrypoint. Run from api/ with the venv active: dev (or uvicorn app.main:app --reload)"""
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 from app.routes import accounts, balances, programs
 
-app = FastAPI(title="Point Pilot API")
-app.include_router(programs.router)
-app.include_router(accounts.router)
-app.include_router(balances.router)
+# Everything, /health and the docs included, lives under one prefix and nothing stays at the
+# root. One dev-proxy rule then covers every API path, SPA pages such as /programs can never
+# collide with an API path, and production can serve the web build and the API from one origin
+# without CORS.
+API_PREFIX = "/pointpilot"
+
+app = FastAPI(
+    title="Point Pilot API",
+    docs_url=f"{API_PREFIX}/docs",
+    redoc_url=f"{API_PREFIX}/redoc",
+    openapi_url=f"{API_PREFIX}/openapi.json",
+)
+
+api = APIRouter(prefix=API_PREFIX)
+api.include_router(programs.router)
+api.include_router(accounts.router)
+api.include_router(balances.router)
 
 
-@app.get("/health")
+@api.get("/health")
 def health() -> dict[str, str]:
     """Smoke check: the server is up. Does not touch the database."""
     return {"status": "ok"}
+
+
+# After every route is on `api`: include_router copies routes when called, so later ones would be missed.
+app.include_router(api)

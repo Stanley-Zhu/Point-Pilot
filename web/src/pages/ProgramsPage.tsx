@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from "react";
-import { USE_SAMPLE } from "../api/client";
+import { API_DOCS_URL, USE_SAMPLE } from "../api/client";
 import { usePrograms, type ProgramRead } from "../api/programs";
 import { KIND_LABEL, expiryRuleText } from "../lib/programDisplay";
 import "../styles/programs.css";
@@ -68,8 +68,11 @@ export default function ProgramsPage() {
       <div className="point-pilot-state">
         <b>No programs yet.</b>
         <span>
-          There's no form for this yet. Add one with <code>POST /programs</code> from the API
-          docs at <code>http://127.0.0.1:8000/docs</code>.
+          There's no form for this yet. Add one with <code>POST /programs</code> from the{" "}
+          <a className="point-pilot-link" href={API_DOCS_URL}>
+            API docs
+          </a>
+          .
         </span>
       </div>
     );
