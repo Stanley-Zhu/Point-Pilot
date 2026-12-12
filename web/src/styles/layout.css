@@ -40,9 +40,11 @@
 .point-pilot-nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .point-pilot-main { max-width: 960px; margin: 0 auto; padding: 40px 20px 64px; }
-/* Focused only by script on navigation, as a starting point for screen readers and the Tab
-   key; it isn't a control, so a ring around the whole page would just be noise. */
-.point-pilot-main:focus { outline: none; }
+/* Focused only by script on navigation (the page's h1, or <main> as a fallback), as a starting
+   point for screen readers and the Tab key; neither is a control, so a ring would be noise.
+   tabindex="-1" limits this to headings made focusable for that purpose. */
+.point-pilot-main:focus,
+.point-pilot-main h1[tabindex="-1"]:focus { outline: none; }
 
 /* Page header */
 .point-pilot-header { margin-bottom: 36px; }
@@ -82,7 +84,6 @@
 }
 .point-pilot-state b { color: var(--ink); font-weight: 500; }
 .point-pilot-state code { color: var(--ink); }
-.point-pilot-state-title { color: var(--ink); font-size: 1rem; font-weight: 500; margin: 0; }
 
 /* A failed refetch while older data stays on screen */
 .point-pilot-refresh { color: var(--warn); font-size: 0.85rem; margin: 0 0 20px; }

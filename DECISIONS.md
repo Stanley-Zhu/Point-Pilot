@@ -20,3 +20,9 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
 - 2026-12-12: Web lint, tests and build run as steps inside the required `tests` CI job.
   Why: the `tests` check is what protects main, and a separate job would not be required by
   the ruleset.
+- 2026-12-12: The web app uses react-router's data mode (`createBrowserRouter`), with TanStack
+  Query still doing all fetching. Why: route-level error elements keep the nav on screen when a
+  page crashes, and ScrollRestoration handles scroll on navigation and Back/Forward.
+- 2026-12-12: After a client-side navigation, focus moves to the page's `<h1>` (every page has
+  one), not `<main>`. Why: screen readers announce a short heading clearly, whereas a focused
+  `<main>` may be read as just "main landmark" or read in full.
