@@ -6,7 +6,8 @@
       "Bash(git diff:*)",
       "Bash(git log:*)",
       "Bash(npm run lint:*)",
-      "Bash(npm run build:*)"
+      "Bash(npm run build:*)",
+      "Bash(npm test:*)"
     ],
     "deny": [
       "Bash(git push origin main:*)",
