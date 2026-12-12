@@ -6,7 +6,6 @@ import {
   formatAccountCount,
   formatPoints,
   sortAccounts,
-  totalPoints,
 } from "./balanceDisplay";
 
 // Late evening local time: a naive timestamp diff would round toward the wrong day here.
@@ -236,13 +235,5 @@ describe("formatting", () => {
     const text = formatAccountCount(3);
 
     expect(text).toBe("3 accounts");
-  });
-
-  it("totals points including negative balances", () => {
-    const accounts = [createAccount({ points: 1000 }), createAccount({ points: -250 })];
-
-    const total = totalPoints(accounts);
-
-    expect(total).toBe(750);
   });
 });

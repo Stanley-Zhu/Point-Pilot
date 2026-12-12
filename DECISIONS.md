@@ -26,3 +26,9 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
 - 2026-12-12: After a client-side navigation, focus moves to the page's `<h1>` (every page has
   one), not `<main>`. Why: screen readers announce a short heading clearly, whereas a focused
   `<main>` may be read as just "main landmark" or read in full.
+- 2026-12-12: The dashboard shows no points total, only each account's points on its balance
+  card. Why: points may not be combinable across programs, so a sum across them doesn't
+  measure anything.
+- 2026-12-12: Back and Forward also move focus to the page's `<h1>`, even though
+  ScrollRestoration returns the viewport to the saved position. Why: every navigation is
+  announced the same way, so screen-reader users always hear which page they are on.
