@@ -106,7 +106,7 @@ describe("DashboardPage", () => {
     expect(screen.getByText("POST /accounts")).toBeTruthy();
   });
 
-  it("shows no combined points total, only each account's points on its card", async () => {
+  it("shows each account's points and currency on its card", async () => {
     mockFetchJson({
       accounts: [
         createAccount({ account_id: 1, points: 84200, currency_name: "points" }),
@@ -121,6 +121,19 @@ describe("DashboardPage", () => {
       "84,200points",
       "800miles",
     ]);
+  });
+
+  it("shows no combined points total", async () => {
+    mockFetchJson({
+      accounts: [
+        createAccount({ account_id: 1, points: 84200, currency_name: "points" }),
+        createAccount({ account_id: 2, points: 800, currency_name: "miles" }),
+      ],
+    });
+
+    renderPage();
+
+    await screen.findAllByRole("article");
     expect(screen.queryByText(/85,000/)).toBeNull();
   });
 
