@@ -29,6 +29,12 @@ function createAccount(overrides: Partial<AccountBalance> = {}): AccountBalance 
 }
 
 describe("daysUntil", () => {
+  it("runs west of UTC, so the timezone tests below can actually fail", () => {
+    const offsetMinutes = TODAY.getTimezoneOffset();
+
+    expect(offsetMinutes).toBeGreaterThan(0);
+  });
+
   it("returns zero for today's date regardless of the time of day", () => {
     const result = daysUntil("2026-12-12", TODAY);
 
@@ -121,6 +127,25 @@ describe("expiryTag", () => {
     expect(tag).toEqual({ text: "Past expiry date. Verify this balance.", warn: true });
   });
 
+  it("appends the program's expiry rule to the past-expiry warning", () => {
+    const account = createAccount({
+      expires_at: "2026-12-11",
+      expiry_rule: "18 months of inactivity",
+    });
+
+    const tag = expiryTag(account, TODAY);
+
+    expect(tag?.text).toBe("Past expiry date (18 months of inactivity). Verify this balance.");
+  });
+
+  it("does not warn about a past expiry date on a closed account", () => {
+    const account = createAccount({ status: "closed", expires_at: "2026-12-11" });
+
+    const tag = expiryTag(account, TODAY);
+
+    expect(tag).toBeNull();
+  });
+
   it("appends the program's expiry rule", () => {
     const account = createAccount({
       expires_at: "2027-01-01",
@@ -152,7 +177,7 @@ describe("sortAccounts", () => {
     expect(sorted.map((a) => a.account_id)).toEqual([2, 1]);
   });
 
-  it("keeps negative balances, below zero balances", () => {
+  it("sorts negative balances below zero balances", () => {
     const negative = createAccount({ account_id: 1, points: -1500 });
     const zero = createAccount({ account_id: 2, points: 0 });
 
@@ -168,6 +193,15 @@ describe("sortAccounts", () => {
     const sorted = sortAccounts([united, delta]);
 
     expect(sorted.map((a) => a.account_id)).toEqual([2, 1]);
+  });
+
+  it("breaks ties within the same program by account id", () => {
+    const later = createAccount({ account_id: 7, points: 500 });
+    const earlier = createAccount({ account_id: 3, points: 500 });
+
+    const sorted = sortAccounts([later, earlier]);
+
+    expect(sorted.map((a) => a.account_id)).toEqual([3, 7]);
   });
 
   it("does not mutate its input", () => {

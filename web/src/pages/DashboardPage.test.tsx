@@ -8,11 +8,12 @@ import DashboardPage from "./DashboardPage";
 function renderPage() {
   // No retries, so a failed request shows the error state straight away.
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <DashboardPage />
     </QueryClientProvider>
   );
+  return { client };
 }
 
 function createAccount(overrides: Partial<AccountBalance> = {}): AccountBalance {
@@ -79,27 +80,70 @@ describe("DashboardPage", () => {
     expect(screen.getByText("POST /accounts")).toBeTruthy();
   });
 
-  it("shows the point total, account count and a card per account", async () => {
+  it("shows the total points across all accounts", async () => {
     mockFetchJson({
       accounts: [
         createAccount({ account_id: 1, points: 84200 }),
-        createAccount({
-          account_id: 2,
-          program_name: "United MileagePlus",
-          program_kind: "airline",
-          currency_name: "miles",
-          status: "closed",
-          points: 800,
-        }),
+        createAccount({ account_id: 2, points: 800 }),
       ],
     });
 
     renderPage();
 
     expect(await screen.findByText("85,000")).toBeTruthy();
-    expect(screen.getByText(/Across 2 accounts \(1 closed\)/)).toBeTruthy();
-    expect(screen.getByText("United MileagePlus")).toBeTruthy();
-    expect(screen.getByText("Closed")).toBeTruthy();
+  });
+
+  it("counts accounts and says how many are closed", async () => {
+    mockFetchJson({
+      accounts: [
+        createAccount({ account_id: 1 }),
+        createAccount({ account_id: 2, status: "closed" }),
+      ],
+    });
+
+    renderPage();
+
+    expect(await screen.findByText(/Across 2 accounts \(1 closed\)/)).toBeTruthy();
+  });
+
+  it("shows a card for each account", async () => {
+    mockFetchJson({
+      accounts: [
+        createAccount({ account_id: 1, program_name: "Chase Ultimate Rewards" }),
+        createAccount({ account_id: 2, program_name: "United MileagePlus" }),
+      ],
+    });
+
+    renderPage();
+
+    const cards = await screen.findAllByRole("article");
+    expect(cards.map((c) => c.querySelector(".point-pilot-name")?.textContent)).toEqual([
+      "Chase Ultimate Rewards",
+      "United MileagePlus",
+    ]);
+  });
+
+  it("marks a closed account as closed", async () => {
+    mockFetchJson({ accounts: [createAccount({ status: "closed" })] });
+
+    renderPage();
+
+    expect(await screen.findByText("Closed")).toBeTruthy();
+  });
+
+  it("keeps the cards and offers a retry when a background refresh fails", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ accounts: [createAccount()] })))
+      .mockResolvedValue(new Response(JSON.stringify({ detail: "boom" }), { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { client } = renderPage();
+    await screen.findByText("Chase Ultimate Rewards");
+
+    await client.refetchQueries({ queryKey: ["balances"] });
+
+    expect(await screen.findByText(/Couldn't refresh your balances/)).toBeTruthy();
+    expect(screen.getByText("Chase Ultimate Rewards")).toBeTruthy();
   });
 
   it("flags a negative balance instead of hiding it", async () => {

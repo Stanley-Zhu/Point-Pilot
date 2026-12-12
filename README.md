@@ -88,14 +88,14 @@ npm install
 npm run dev     # http://localhost:5173
 ```
 
-The dev server proxies `/balances` and `/health` to the API at http://127.0.0.1:8000, so start the API first (step 2); the API needs no CORS setup. To call an API somewhere else, set `VITE_API_URL` (for example in `web/.env.local`). To see the dashboard with no API at all, use the built-in sample data:
+The dev server proxies `/balances` and `/health` to the API at http://127.0.0.1:8000, so start the API first (step 2); the API needs no CORS setup. `VITE_API_URL` points the web app at an API on another origin instead, but that only works once the API allows CORS, which isn't set up yet; without it the browser blocks the request and the page shows its error state. To see the dashboard with no API at all, use the built-in sample data:
 
 ```powershell
 $env:VITE_USE_SAMPLE = "true"; npm run dev
 Remove-Item Env:VITE_USE_SAMPLE   # afterwards, so later runs use the API again
 ```
 
-Lint, test (Vitest, runs once) and build:
+Lint, test (Vitest, runs once) and build. The `tests` CI check runs the same three, plus the API tests, on every PR:
 
 ```powershell
 npm run lint

@@ -82,4 +82,7 @@
 .point-pilot-state b { color: var(--ink); font-weight: 500; }
 .point-pilot-state code { color: var(--ink); }
 
+.point-pilot-refresh { color: var(--warn); font-size: 0.85rem; margin: 0 0 20px; }
+.point-pilot-refresh .point-pilot-link { color: inherit; }
+
 .point-pilot-note { color: var(--muted); font-size: 0.8rem; margin-top: 24px; }

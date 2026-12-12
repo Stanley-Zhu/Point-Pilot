@@ -28,7 +28,8 @@ export interface BalancesRead {
   accounts: AccountBalance[];
 }
 
-// Empty by default so requests stay same-origin and go through the Vite dev proxy.
+// Empty by default so requests stay same-origin and go through the Vite dev proxy. Setting it
+// to another origin needs CORS on the API, which isn't set up yet; the browser blocks it.
 const API_BASE: string = import.meta.env.VITE_API_URL ?? "";
 export const USE_SAMPLE: boolean = import.meta.env.VITE_USE_SAMPLE === "true";
 

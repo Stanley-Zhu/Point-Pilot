@@ -80,7 +80,8 @@ export default function DashboardPage() {
         Loading balances…
       </div>
     );
-  } else if (balances.isError) {
+  } else if (balances.data === undefined) {
+    // Only a failed first load gets the full error screen; see refreshError for refetches.
     body = (
       <div className="point-pilot-state" role="alert">
         <b>Couldn't load your balances.</b>
@@ -96,7 +97,8 @@ export default function DashboardPage() {
         <b>No accounts yet.</b>
         <span>
           There's no form for this yet. Add a program with <code>POST /programs</code>, then an
-          account with <code>POST /accounts</code>, from the API docs at <code>/docs</code>.
+          account with <code>POST /accounts</code>, from the API docs at{" "}
+          <code>http://127.0.0.1:8000/docs</code>.
         </span>
       </div>
     );
@@ -114,9 +116,23 @@ export default function DashboardPage() {
     );
   }
 
+  // A failed background refetch keeps the last good data on screen, which is still useful,
+  // and says it may be stale instead of replacing the cards with the error screen.
+  const refreshError = balances.isError && balances.data !== undefined && (
+    <p className="point-pilot-refresh" role="alert">
+      Couldn't refresh your balances; showing the last ones loaded.{" "}
+      <button type="button" className="point-pilot-link" onClick={() => balances.refetch()}>
+        Try again
+      </button>
+    </p>
+  );
+
   return (
     <div className="point-pilot">
-      <main className="point-pilot-main">{body}</main>
+      <main className="point-pilot-main">
+        {refreshError}
+        {body}
+      </main>
     </div>
   );
 }

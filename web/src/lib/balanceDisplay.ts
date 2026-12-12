@@ -49,12 +49,14 @@ export function expiryTag(a: AccountBalance, today: Date = new Date()): Tag | nu
   if (!a.expires_at) return null;
 
   const days = daysUntil(a.expires_at, today);
+  const rule = a.expiry_rule ? ` (${a.expiry_rule})` : "";
   if (days < 0) {
-    return { text: "Past expiry date. Verify this balance.", warn: true };
+    // A closed account's expiry date passing is expected, so there is nothing to verify.
+    if (isClosed(a)) return null;
+    return { text: `Past expiry date${rule}. Verify this balance.`, warn: true };
   }
   if (days > 90) return null;
 
-  const rule = a.expiry_rule ? ` (${a.expiry_rule})` : "";
   const when =
     days === 0 ? "Expires today" : `Expires in ${days} ${days === 1 ? "day" : "days"}`;
   return { text: `${when}${rule}`, warn: days <= 30 };
