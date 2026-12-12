@@ -13,7 +13,7 @@ A personal travel-points tracker. It treats every points balance you hold as one
 | API | Python 3.12+, FastAPI, SQLAlchemy 2.0 (sync), pydantic-settings |
 | Database | Postgres 16 (Docker), migrated by Liquibase (Docker) |
 | Web | React 19, Vite, TypeScript, TanStack Query |
-| Tests | pytest, run against a real Postgres test database |
+| Tests | pytest, run against a real Postgres test database; Vitest and Testing Library for the web |
 | Tooling | pip + venv, setuptools |
 | Planned | Redis 7 + RQ worker, Gmail API, Claude API (structured outputs), openapi-typescript client |
 
@@ -85,7 +85,22 @@ pytest
 
 ```powershell
 npm install
-npm run dev
+npm run dev     # http://localhost:5173
+```
+
+The dev server proxies `/balances` and `/health` to the API at http://127.0.0.1:8000, so start the API first (step 2); the API needs no CORS setup. To call an API somewhere else, set `VITE_API_URL` (for example in `web/.env.local`). To see the dashboard with no API at all, use the built-in sample data:
+
+```powershell
+$env:VITE_USE_SAMPLE = "true"; npm run dev
+Remove-Item Env:VITE_USE_SAMPLE   # afterwards, so later runs use the API again
+```
+
+Lint, test (Vitest, runs once) and build:
+
+```powershell
+npm run lint
+npm test
+npm run build
 ```
 
 ## API
