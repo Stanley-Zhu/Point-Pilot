@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
+import { useLayoutEffect, useRef } from "react";
+import { NavLink, Outlet, ScrollRestoration, useLocation } from "react-router";
 import "../styles/layout.css";
 
 function navClass({ isActive }: { isActive: boolean }): string {
@@ -13,14 +13,17 @@ export default function AppLayout() {
   const lastPathname = useRef(pathname);
 
   // A client-side navigation swaps the page silently: nothing tells a screen reader, and focus
-  // stays on the link that was clicked. Moving focus to <main> announces the new page and starts
-  // the Tab order there. Comparing with the last pathname, rather than skipping the first run,
-  // also leaves the first load alone under StrictMode, which runs effects twice on mount.
-  useEffect(() => {
+  // stays on the link that was clicked. Moving focus to the page's <h1> announces the new page
+  // by its short heading and starts the Tab order there; <main> is the fallback for a page
+  // without one. Comparing with the last pathname, rather than skipping the first run, also
+  // leaves the first load alone under StrictMode, which runs effects twice on mount. A layout
+  // effect so focus has moved before the new page is painted. Scrolling is ScrollRestoration's.
+  useLayoutEffect(() => {
     if (pathname === lastPathname.current) return;
     lastPathname.current = pathname;
-    mainRef.current?.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
+    const main = mainRef.current;
+    const target = main?.querySelector<HTMLElement>("h1") ?? main;
+    target?.focus({ preventScroll: true });
   }, [pathname]);
 
   return (
@@ -46,6 +49,8 @@ export default function AppLayout() {
       <main className="point-pilot-main" ref={mainRef} tabIndex={-1}>
         <Outlet />
       </main>
+      {/* Top of the page on a new navigation; the saved position on Back/Forward and reload. */}
+      <ScrollRestoration />
     </div>
   );
 }

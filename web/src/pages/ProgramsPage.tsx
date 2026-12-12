@@ -96,7 +96,10 @@ export default function ProgramsPage() {
     <>
       <title>Programs · Point Pilot</title>
       <header className="point-pilot-header">
-        <h1 className="point-pilot-page-title">Programs</h1>
+        {/* tabIndex so AppLayout can move focus here after a navigation. */}
+        <h1 className="point-pilot-page-title" tabIndex={-1}>
+          Programs
+        </h1>
         <p className="point-pilot-sub">
           Every loyalty program on file, whether or not you hold an account in it.
         </p>

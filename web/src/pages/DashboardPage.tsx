@@ -129,12 +129,14 @@ export default function DashboardPage() {
   );
 
   // AppLayout supplies the page frame and <main>. The heading renders in every state, so the
-  // page always has an <h1> for screen-reader users to land on.
+  // page always has an <h1> for AppLayout to move focus to after a navigation.
   return (
     <>
       <title>Dashboard · Point Pilot</title>
       <header className="point-pilot-header">
-        <h1 className="point-pilot-page-title">Points and miles</h1>
+        <h1 className="point-pilot-page-title" tabIndex={-1}>
+          Points and miles
+        </h1>
         {summary}
       </header>
       {refreshError}
