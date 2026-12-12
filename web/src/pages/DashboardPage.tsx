@@ -7,25 +7,22 @@ import {
   formatPoints,
   isClosed,
   sortAccounts,
-  totalPoints,
 } from "../lib/balanceDisplay";
 import { KIND_LABEL } from "../lib/programDisplay";
 import "../styles/dashboard.css";
 
 /* Requires a <QueryClientProvider> above it. */
 
-function PortfolioSummary({ accounts }: { accounts: AccountBalance[] }) {
+// No points total: points may not be combinable across programs, so a sum across them
+// doesn't measure anything. Each account's points are on its own card.
+function AccountSummary({ accounts }: { accounts: AccountBalance[] }) {
   const closed = accounts.filter(isClosed).length;
 
   return (
-    <>
-      <div className="point-pilot-total">{formatPoints(totalPoints(accounts))}</div>
-      <p className="point-pilot-sub">
-        Across {formatAccountCount(accounts.length)}
-        {closed > 0 && ` (${closed} closed)`}. Each program has its own currency, so this is a
-        raw count, not a value. Dollar values come later, with valuations.
-      </p>
-    </>
+    <p className="point-pilot-sub">
+      {formatAccountCount(accounts.length)}
+      {closed > 0 && ` (${closed} closed)`}
+    </p>
   );
 }
 
@@ -104,7 +101,7 @@ export default function DashboardPage() {
       </div>
     );
   } else {
-    summary = <PortfolioSummary accounts={accounts} />;
+    summary = <AccountSummary accounts={accounts} />;
     body = (
       <>
         <section className="point-pilot-grid" aria-label="Balance cards">

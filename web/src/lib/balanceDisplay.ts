@@ -68,7 +68,3 @@ export function sortAccounts(accounts: AccountBalance[]): AccountBalance[] {
       a.account_id - b.account_id
   );
 }
-
-export function totalPoints(accounts: AccountBalance[]): number {
-  return accounts.reduce((sum, a) => sum + a.points, 0);
-}

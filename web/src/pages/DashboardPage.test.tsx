@@ -106,17 +106,22 @@ describe("DashboardPage", () => {
     expect(screen.getByText("POST /accounts")).toBeTruthy();
   });
 
-  it("shows the total points across all accounts", async () => {
+  it("shows no combined points total, only each account's points on its card", async () => {
     mockFetchJson({
       accounts: [
-        createAccount({ account_id: 1, points: 84200 }),
-        createAccount({ account_id: 2, points: 800 }),
+        createAccount({ account_id: 1, points: 84200, currency_name: "points" }),
+        createAccount({ account_id: 2, points: 800, currency_name: "miles" }),
       ],
     });
 
     renderPage();
 
-    expect(await screen.findByText("85,000")).toBeTruthy();
+    const cards = await screen.findAllByRole("article");
+    expect(cards.map((c) => c.querySelector(".point-pilot-pts")?.textContent)).toEqual([
+      "84,200points",
+      "800miles",
+    ]);
+    expect(screen.queryByText(/85,000/)).toBeNull();
   });
 
   it("counts accounts and says how many are closed", async () => {
@@ -129,7 +134,7 @@ describe("DashboardPage", () => {
 
     renderPage();
 
-    expect(await screen.findByText(/Across 2 accounts \(1 closed\)/)).toBeTruthy();
+    expect(await screen.findByText("2 accounts (1 closed)")).toBeTruthy();
   });
 
   it("shows a card for each account", async () => {
