@@ -71,6 +71,32 @@ describe("DashboardPage", () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
+  it("shows the page heading while balances are loading", () => {
+    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+
+    renderPage();
+
+    expect(screen.getByRole("heading", { level: 1, name: "Points and miles" })).toBeTruthy();
+  });
+
+  it("shows the page heading when the first load fails", async () => {
+    mockFetchJson({ detail: "boom" }, 500);
+
+    renderPage();
+
+    await screen.findByText("Couldn't load your balances.");
+    expect(screen.getByRole("heading", { level: 1, name: "Points and miles" })).toBeTruthy();
+  });
+
+  it("shows the page heading when there are no accounts", async () => {
+    mockFetchJson({ accounts: [] });
+
+    renderPage();
+
+    await screen.findByText("No accounts yet.");
+    expect(screen.getByRole("heading", { level: 1, name: "Points and miles" })).toBeTruthy();
+  });
+
   it("explains how to add accounts when there are none", async () => {
     mockFetchJson({ accounts: [] });
 

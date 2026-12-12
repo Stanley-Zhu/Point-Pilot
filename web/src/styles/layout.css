@@ -40,10 +40,21 @@
 .point-pilot-nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 .point-pilot-main { max-width: 960px; margin: 0 auto; padding: 40px 20px 64px; }
+/* Focused only by script on navigation, as a starting point for screen readers and the Tab
+   key; it isn't a control, so a ring around the whole page would just be noise. */
+.point-pilot-main:focus { outline: none; }
 
 /* Page header */
 .point-pilot-header { margin-bottom: 36px; }
-.point-pilot-header h1 { font-size: 1rem; font-weight: 500; color: var(--muted); margin: 0 0 6px; }
+/* One title style for every page, so each reads as a page heading, not a label. */
+.point-pilot-page-title {
+  font-size: 1.6rem;
+  font-weight: 500;
+  color: var(--ink);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  margin: 0 0 6px;
+}
 .point-pilot-sub { color: var(--muted); font-size: 0.9rem; margin: 6px 0 0; }
 
 .point-pilot-link {

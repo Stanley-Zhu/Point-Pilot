@@ -19,11 +19,14 @@ function renderAt(path: string) {
 beforeEach(() => {
   // Routing is under test, not data: every page stays in its loading state.
   vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
+  // jsdom doesn't implement scrolling; AppLayout scrolls to the top on navigation.
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("AppRoutes", () => {
@@ -70,6 +73,46 @@ describe("AppRoutes", () => {
     renderAt("/");
 
     expect(screen.getByRole("link", { name: "Dashboard" }).getAttribute("aria-current")).toBe("page");
+  });
+
+  it("titles the document for the dashboard at /", () => {
+    renderAt("/");
+
+    expect(document.title).toBe("Dashboard · Point Pilot");
+  });
+
+  it("titles the document for the Programs page at /programs", () => {
+    renderAt("/programs");
+
+    expect(document.title).toBe("Programs · Point Pilot");
+  });
+
+  it("titles the document as not found for an unknown path", () => {
+    renderAt("/no-such-page");
+
+    expect(document.title).toBe("Page not found · Point Pilot");
+  });
+
+  it("does not move focus to main on first load", () => {
+    renderAt("/");
+
+    expect(document.activeElement).not.toBe(screen.getByRole("main"));
+  });
+
+  it("moves focus to main after navigating from the nav", () => {
+    renderAt("/");
+
+    fireEvent.click(screen.getByRole("link", { name: "Programs" }));
+
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+
+  it("scrolls to the top after navigating from the nav", () => {
+    renderAt("/");
+
+    fireEvent.click(screen.getByRole("link", { name: "Programs" }));
+
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
   });
 
   it("navigates to the Programs page from the nav", () => {

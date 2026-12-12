@@ -147,8 +147,8 @@ describe("ProgramsPage", () => {
       createProgram({ id: 2, name: "World of Hyatt" }),
       createProgram({ id: 1, name: "Chase Ultimate Rewards" }),
     ]);
-    renderPage();
 
+    renderPage();
     await screen.findByRole("table");
 
     expect(bodyRowNames()).toEqual(["World of Hyatt", "Chase Ultimate Rewards"]);

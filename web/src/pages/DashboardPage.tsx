@@ -14,19 +14,18 @@ import "../styles/dashboard.css";
 
 /* Requires a <QueryClientProvider> above it. */
 
-function PortfolioHeader({ accounts }: { accounts: AccountBalance[] }) {
+function PortfolioSummary({ accounts }: { accounts: AccountBalance[] }) {
   const closed = accounts.filter(isClosed).length;
 
   return (
-    <header className="point-pilot-header">
-      <h1>Points and miles</h1>
+    <>
       <div className="point-pilot-total">{formatPoints(totalPoints(accounts))}</div>
       <p className="point-pilot-sub">
         Across {formatAccountCount(accounts.length)}
         {closed > 0 && ` (${closed} closed)`}. Each program has its own currency, so this is a
         raw count, not a value. Dollar values come later, with valuations.
       </p>
-    </header>
+    </>
   );
 }
 
@@ -74,6 +73,7 @@ export default function DashboardPage() {
     [balances.data]
   );
 
+  let summary: ReactNode = null;
   let body: ReactNode;
   if (balances.isPending) {
     body = (
@@ -104,9 +104,9 @@ export default function DashboardPage() {
       </div>
     );
   } else {
+    summary = <PortfolioSummary accounts={accounts} />;
     body = (
       <>
-        <PortfolioHeader accounts={accounts} />
         <section className="point-pilot-grid" aria-label="Balance cards">
           {accounts.map((a) => (
             <BalanceCard key={a.account_id} account={a} />
@@ -128,9 +128,15 @@ export default function DashboardPage() {
     </p>
   );
 
-  // AppLayout supplies the page frame and <main>.
+  // AppLayout supplies the page frame and <main>. The heading renders in every state, so the
+  // page always has an <h1> for screen-reader users to land on.
   return (
     <>
+      <title>Dashboard · Point Pilot</title>
+      <header className="point-pilot-header">
+        <h1 className="point-pilot-page-title">Points and miles</h1>
+        {summary}
+      </header>
       {refreshError}
       {body}
     </>

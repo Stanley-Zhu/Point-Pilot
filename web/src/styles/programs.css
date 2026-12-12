@@ -1,10 +1,4 @@
 /* Programs page. The frame, page header, links and states are in layout.css. */
-.point-pilot-header .point-pilot-page-title {
-  font-size: 1.6rem;
-  color: var(--ink);
-  letter-spacing: -0.02em;
-}
-
 /* Scrolls sideways on a narrow screen instead of squeezing or overflowing the page. */
 .point-pilot-table-wrap {
   overflow-x: auto;

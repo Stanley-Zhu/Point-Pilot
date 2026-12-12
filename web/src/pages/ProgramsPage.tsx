@@ -94,6 +94,7 @@ export default function ProgramsPage() {
 
   return (
     <>
+      <title>Programs · Point Pilot</title>
       <header className="point-pilot-header">
         <h1 className="point-pilot-page-title">Programs</h1>
         <p className="point-pilot-sub">
