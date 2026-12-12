@@ -15,6 +15,8 @@ app = FastAPI(
     docs_url=f"{API_PREFIX}/docs",
     redoc_url=f"{API_PREFIX}/redoc",
     openapi_url=f"{API_PREFIX}/openapi.json",
+    # Defaults to /docs/oauth2-redirect, which would leave a route at the root.
+    swagger_ui_oauth2_redirect_url=f"{API_PREFIX}/docs/oauth2-redirect",
 )
 
 api = APIRouter(prefix=API_PREFIX)

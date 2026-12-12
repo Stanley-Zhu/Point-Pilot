@@ -24,3 +24,12 @@ def test_docs_are_served_under_the_prefix(client: TestClient) -> None:
     # The docs page loads the schema from this URL, so it must point under the prefix too.
     assert "/pointpilot/openapi.json" in response.text
 
+
+def test_docs_oauth2_redirect_is_served_under_the_prefix(client: TestClient) -> None:
+    docs = client.get("/pointpilot/docs")
+
+    redirect = client.get("/pointpilot/docs/oauth2-redirect")
+
+    assert "/pointpilot/docs/oauth2-redirect" in docs.text
+    assert redirect.status_code == 200
+
