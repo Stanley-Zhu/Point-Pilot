@@ -28,6 +28,7 @@ From `api/` with the venv active: `pytest`. The test DB must be migrated first (
 Tests run against real Postgres as `pointpilot_admin`; each test's work is rolled back.
 API tests use TestClient with small `create...` helpers, one behavior per test, descriptive
 names, and blank lines between arrange, act and assert.
+Web tests run from `web/` with `npm test` (Vitest); CI runs them in the `tests` job too.
 
 ## Required workflow for every feature
 
