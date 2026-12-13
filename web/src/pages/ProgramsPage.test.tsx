@@ -104,7 +104,7 @@ describe("ProgramsPage", () => {
     renderPage();
 
     expect(await screen.findByText("No programs yet.")).toBeTruthy();
-    expect(screen.getByText("POST /programs")).toBeTruthy();
+    expect(screen.getByText("POST /pointpilot/programs")).toBeTruthy();
   });
 
   it("links the empty state to the API docs under /pointpilot", async () => {

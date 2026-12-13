@@ -68,7 +68,8 @@ export default function ProgramsPage() {
       <div className="point-pilot-state">
         <b>No programs yet.</b>
         <span>
-          There's no form for this yet. Add one with <code>POST /programs</code> from the{" "}
+          There's no form for this yet. Add one with <code>POST /pointpilot/programs</code> from
+          the{" "}
           <a className="point-pilot-link" href={API_DOCS_URL}>
             API docs
           </a>

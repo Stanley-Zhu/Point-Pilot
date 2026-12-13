@@ -113,7 +113,7 @@ describe("DashboardPage", () => {
     renderPage();
 
     expect(await screen.findByText("No accounts yet.")).toBeTruthy();
-    expect(screen.getByText("POST /accounts")).toBeTruthy();
+    expect(screen.getByText("POST /pointpilot/accounts")).toBeTruthy();
   });
 
   it("links the empty state to the API docs under /pointpilot", async () => {
