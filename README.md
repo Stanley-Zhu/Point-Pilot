@@ -111,7 +111,7 @@ npm run build
 | `GET /programs` | List the program catalog |
 | `POST /programs` | Add a program (409 if the name already exists) |
 | `DELETE /programs/{id}` | Delete a program that has no accounts |
-| `POST /accounts` | Add a loyalty account to a program |
+| `POST /accounts` | Add a loyalty account to a program (409 if the program already has an active account; closed ones don't count) |
 | `GET /accounts` | List every account, closed ones included, ordered by id |
 | `GET /accounts/{id}` | One account's details (404 if it does not exist) |
 | `GET /balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |

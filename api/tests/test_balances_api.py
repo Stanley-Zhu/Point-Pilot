@@ -133,7 +133,8 @@ def test_ordered_by_program_name_then_account_id(client: TestClient, db: Session
     chase = add_program(db, "Chase Ultimate Rewards", kind="bank")
     hyatt_1 = add_account(db, hyatt)
     chase_1 = add_account(db, chase)
-    hyatt_2 = add_account(db, hyatt)
+    # Closed, since a program has at most one active account.
+    hyatt_2 = add_account(db, hyatt, status="closed")
 
     ids = [a["account_id"] for a in get_balances(client)]
 
