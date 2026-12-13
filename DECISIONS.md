@@ -58,3 +58,10 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   client-set page size (default 25, max 100) and keyset paging on (`occurred_at`, `id`). Why: CSV
   and email import will make histories long, adding an envelope later would break v1, and keyset
   pages don't shift when new events arrive.
+- 2026-12-13: Undo reverses a whole operation (a single event, or every event of a transfer;
+  later a snapshot with its adjust) in one transaction, or nothing. Why: undoing one side of a
+  multi-event operation leaves the ledger inconsistent.
+- 2026-12-13: Every ledger write goes through `record_event()` in app/ledger.py, which applies
+  the ledger rules and never commits. Why: one place to enforce the rules, so no writer (routes,
+  transfers, CSV import, email worker) can skip one; callers commit so multi-event operations
+  are atomic.

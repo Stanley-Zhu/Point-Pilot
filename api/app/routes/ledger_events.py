@@ -1,6 +1,7 @@
-"""An account's ledger events: record manual ones, list them, and undo one with a reversal.
+"""An account's ledger events: record manual ones, list them, and undo an operation with reversals.
 
-The ledger is append-only, so there is no update or delete; undo writes a new reversal event.
+The ledger is append-only, so there is no update or delete; undo writes new reversal events.
+Every write goes through app.ledger.record_event, which applies the ledger rules.
 """
 
 import base64
@@ -10,13 +11,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
 from psycopg import errors
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from app.db import DbSession
-from app.ledger import LedgerRuleError, validate_occurred_at
+from app.ledger import LedgerRuleError, record_event, reverse_operation
 from app.models import Account, LedgerEvent
-from app.schemas.ledger_event import LedgerEventCreate, LedgerEventPage, LedgerEventRead
+from app.schemas.ledger_event import (
+    LedgerEventCreate,
+    LedgerEventPage,
+    LedgerEventRead,
+    ReversalsRead,
+)
 
 router = APIRouter(prefix="/accounts/{account_id}/events", tags=["ledger events"])
 
@@ -87,25 +93,26 @@ def create_event(account_id: AccountId, body: LedgerEventCreate, db: DbSession) 
 
     Closed accounts accept events too, so a late expiry or correction can still be recorded.
     """
-    # Loaded, not left to the foreign key, since the date check needs the account's opened_on.
+    # Loaded, not left to the foreign key, since the ledger rules need the account's opened_on.
     # Accounts are never deleted (no grant), so it can't vanish before the insert.
     account = db.get(Account, account_id)
     if account is None:
         raise account_not_found(account_id)
     try:
-        validate_occurred_at(account, body.occurred_at)
+        event = record_event(db, account, source="manual", **body.model_dump())
     except LedgerRuleError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-
-    event = LedgerEvent(account_id=account_id, source="manual", **body.model_dump())
-    db.add(event)
     db.commit()
     return LedgerEventRead.model_validate(event)
 
 
 @router.post("/{event_id}/reversal", status_code=status.HTTP_201_CREATED)
-def reverse_event(account_id: AccountId, event_id: EventId, db: DbSession) -> LedgerEventRead:
-    """Undo an event by writing its opposite; the original row is never touched."""
+def reverse_event(account_id: AccountId, event_id: EventId, db: DbSession) -> ReversalsRead:
+    """Undo the whole operation the event belongs to (one event, or every leg of a transfer).
+
+    One commit for every reversal, so the operation is undone entirely or not at all. The
+    originals are never touched. Other legs may be on other accounts.
+    """
     if db.get(Account, account_id) is None:
         raise account_not_found(account_id)
     original = db.get(LedgerEvent, event_id)
@@ -114,30 +121,15 @@ def reverse_event(account_id: AccountId, event_id: EventId, db: DbSession) -> Le
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"Event {event_id} not found on account {account_id}."
         )
-    if original.kind == "reversal":
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"Event {event_id} is a reversal; undoing a reversal is not supported.",
-        )
-    # Undoing one leg would leave half a transfer; whole-transfer undo belongs with transfers.
-    if original.kind in ("transfer_in", "transfer_out"):
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            f"Event {event_id} is one leg of a transfer; reverse the whole transfer instead.",
-        )
 
-    reversal = LedgerEvent(
-        account_id=account_id,
-        kind="reversal",
-        points=-original.points,
-        # The database clock, so occurred_at matches recorded_at for an undo made now.
-        occurred_at=func.now(),
-        source="manual",
-        reverses_event_id=event_id,
-    )
-    db.add(reversal)
+    # One try for both: autoflush can insert an earlier reversal while later legs are loaded.
     try:
+        reversals = reverse_operation(db, original)
         db.commit()
+    except LedgerRuleError as exc:
+        # Drop any reversals already added, so a later flush can't write half the operation.
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except IntegrityError as exc:
         db.rollback()
         # The unique constraint decides, rather than checking first: two undos at once would
@@ -147,7 +139,10 @@ def reverse_event(account_id: AccountId, event_id: EventId, db: DbSession) -> Le
             orig.diag.constraint_name == "uq_ledger_events_reverses_event_id"
         ):
             raise HTTPException(
-                status.HTTP_409_CONFLICT, f"Event {event_id} has already been reversed."
+                status.HTTP_409_CONFLICT,
+                f"Event {event_id}, or another event in its operation, has already been reversed.",
             ) from exc
         raise
-    return LedgerEventRead.model_validate(reversal)
+    return ReversalsRead(
+        reversals=[LedgerEventRead.model_validate(reversal) for reversal in reversals]
+    )

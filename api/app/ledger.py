@@ -1,12 +1,22 @@
-"""Ledger rules every writer shares: the API routes now, and later CSV import and the email worker.
+"""The ledger's write path and rules, shared by every writer: the API routes now, and later
+transfers, CSV import and the email worker.
 
-Plain Python, not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipped row).
+record_event() is the only way app code writes a ledger event, so no writer can skip a rule.
+Nothing here commits: callers commit, so several events form one transaction. Plain Python,
+not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipped row).
 """
 
+import uuid
 from datetime import UTC, date, datetime, time, timedelta
 
-from app.models import Account
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
+from app.models import Account, LedgerEvent
+
+# Far below BIGINT, so the account_balances SUM can't overflow, and below 2**53, so JS numbers stay exact.
+# Symmetric, so negating any accepted value (a reversal) stays in range.
+MAX_POINTS = 10**12
 # A day of slack for clock skew and time zones; the ledger records what has already happened.
 FUTURE_SLACK = timedelta(days=1)
 # UTC+14 is the earliest time zone, so its midnight is the first instant any date can begin.
@@ -44,3 +54,85 @@ def validate_occurred_at(account: Account, occurred_at: datetime) -> None:
         )
     if occurred_at > latest_occurred_at():
         raise LedgerRuleError("occurred_at must not be more than a day in the future.")
+
+
+def record_event(
+    db: Session,
+    account: Account,
+    *,
+    kind: str,
+    points: int,
+    occurred_at: datetime,
+    source: str,
+    note: str | None = None,
+    external_ref: str | None = None,
+    transfer_group_id: uuid.UUID | None = None,
+    reverses_event_id: int | None = None,
+    snapshot_id: int | None = None,
+) -> LedgerEvent:
+    """Check the ledger rules, then add one event to the session. The caller commits.
+
+    The database still enforces the CHECKs (kind, source, sign) and keys; this adds the rules
+    it can't express.
+    """
+    if abs(points) > MAX_POINTS:
+        raise LedgerRuleError(f"points must be between -{MAX_POINTS} and {MAX_POINTS}.")
+    validate_occurred_at(account, occurred_at)
+    event = LedgerEvent(
+        account_id=account.id,
+        kind=kind,
+        points=points,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        external_ref=external_ref,
+        transfer_group_id=transfer_group_id,
+        reverses_event_id=reverses_event_id,
+        snapshot_id=snapshot_id,
+    )
+    db.add(event)
+    return event
+
+
+def operation_of(db: Session, event: LedgerEvent) -> list[LedgerEvent]:
+    """Every event written together with this one, which undo must reverse together."""
+    if event.transfer_group_id is not None:
+        return list(
+            db.scalars(
+                select(LedgerEvent)
+                .where(LedgerEvent.transfer_group_id == event.transfer_group_id)
+                .order_by(LedgerEvent.id)
+            )
+        )
+    # Later: a reconciliation adjust and its snapshot (snapshot_id) form an operation too.
+    return [event]
+
+
+def reverse_operation(db: Session, event: LedgerEvent) -> list[LedgerEvent]:
+    """Add a reversal for every event in the event's operation. The caller commits.
+
+    Doesn't check for earlier reversals: the UNIQUE on reverses_event_id fails the commit,
+    which also catches two undos racing.
+    """
+    if event.kind == "reversal":
+        raise LedgerRuleError(
+            f"Event {event.id} is a reversal; undoing a reversal is not supported."
+        )
+    now = datetime.now(UTC)
+    reversals = []
+    for original in operation_of(db, event):
+        account = db.get_one(Account, original.account_id)
+        reversals.append(
+            record_event(
+                db,
+                account,
+                kind="reversal",
+                points=-original.points,
+                # Undo is always allowed, so an account whose opened_on hasn't begun in any
+                # time zone yet (it may be tomorrow in UTC) gets its first allowed instant.
+                occurred_at=max(now, earliest_occurred_at(account.opened_on)),
+                source="manual",
+                reverses_event_id=original.id,
+            )
+        )
+    return reversals

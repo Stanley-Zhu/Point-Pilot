@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import Account, LedgerEvent
@@ -47,10 +48,43 @@ def create_event(
     return response.json()
 
 
-def reverse(client: TestClient, account_id: int, event_id: int) -> dict[str, Any]:
+def reverse(client: TestClient, account_id: int, event_id: int) -> list[dict[str, Any]]:
     response = client.post(reversal_url(account_id, event_id))
     assert response.status_code == 201, response.text
-    return response.json()
+    return response.json()["reversals"]
+
+
+def add_transfer(
+    db: Session, from_id: int, to_id: int, points: int, in_points: int | None = None
+) -> tuple[LedgerEvent, LedgerEvent]:
+    """Both legs, out then in. The API can't record transfers yet, so write them directly."""
+    group = uuid.uuid4()
+    fields = {"occurred_at": datetime.now(UTC), "source": "manual", "transfer_group_id": group}
+    out_leg = LedgerEvent(account_id=from_id, kind="transfer_out", points=-points, **fields)
+    in_leg = LedgerEvent(account_id=to_id, kind="transfer_in", points=in_points or points, **fields)
+    db.add_all([out_leg, in_leg])
+    # Committed (to the test's savepoint), so a route's rollback can't take the legs with it.
+    db.commit()
+    return out_leg, in_leg
+
+
+def reverse_directly(db: Session, event: LedgerEvent) -> None:
+    """Reverse one leg alone, as only a direct insert could, leaving its transfer half undone."""
+    db.add(
+        LedgerEvent(
+            account_id=event.account_id,
+            kind="reversal",
+            points=-event.points,
+            occurred_at=datetime.now(UTC),
+            source="manual",
+            reverses_event_id=event.id,
+        )
+    )
+    db.commit()
+
+
+def reversal_count(db: Session) -> int:
+    return db.scalar(select(func.count()).where(LedgerEvent.kind == "reversal")) or 0
 
 
 def points_of(client: TestClient, account_id: int) -> int:
@@ -491,7 +525,7 @@ def test_reversal_writes_the_opposite_event_pointing_at_the_original(client: Tes
     account_id = create_account(client)
     original = create_event(client, account_id, "earn", 5_000, note="Typo")
 
-    reversal = reverse(client, account_id, original["id"])
+    [reversal] = reverse(client, account_id, original["id"])
 
     assert reversal == {
         "id": reversal["id"],
@@ -514,7 +548,7 @@ def test_reversal_occurs_now(client: TestClient) -> None:
     original = create_event(client, account_id)
     before = datetime.now(UTC)
 
-    reversal = reverse(client, account_id, original["id"])
+    [reversal] = reverse(client, account_id, original["id"])
 
     # Database time in the test transaction, which started a little before `before`.
     occurred_at = datetime.fromisoformat(reversal["occurred_at"])
@@ -525,7 +559,7 @@ def test_reversal_of_a_negative_event_is_positive(client: TestClient) -> None:
     account_id = create_account(client)
     original = create_event(client, account_id, "burn", -1_200)
 
-    reversal = reverse(client, account_id, original["id"])
+    [reversal] = reverse(client, account_id, original["id"])
 
     assert reversal["points"] == 1_200
 
@@ -559,7 +593,9 @@ def test_reversing_the_same_event_twice_is_a_conflict(client: TestClient) -> Non
     response = client.post(reversal_url(account_id, original["id"]))
 
     assert response.status_code == 409
-    assert response.json()["detail"] == f"Event {original['id']} has already been reversed."
+    assert response.json()["detail"] == (
+        f"Event {original['id']}, or another event in its operation, has already been reversed."
+    )
 
 
 def test_reversal_conflict_leaves_the_session_usable(client: TestClient) -> None:
@@ -574,7 +610,7 @@ def test_reversal_conflict_leaves_the_session_usable(client: TestClient) -> None
 
 def test_reversing_a_reversal_is_unprocessable(client: TestClient) -> None:
     account_id = create_account(client)
-    reversal = reverse(client, account_id, create_event(client, account_id)["id"])
+    [reversal] = reverse(client, account_id, create_event(client, account_id)["id"])
 
     response = client.post(reversal_url(account_id, reversal["id"]))
 
@@ -584,29 +620,97 @@ def test_reversing_a_reversal_is_unprocessable(client: TestClient) -> None:
     )
 
 
-@pytest.mark.parametrize(("kind", "points"), [("transfer_in", 2_000), ("transfer_out", -2_000)])
-def test_reversing_one_leg_of_a_transfer_is_unprocessable(
-    client: TestClient, db: Session, kind: str, points: int
-) -> None:
-    account_id = create_account(client)
-    # The API can't record transfers yet, so write the leg through the session directly.
-    leg = LedgerEvent(
-        account_id=account_id,
-        kind=kind,
-        points=points,
-        occurred_at=datetime.now(UTC),
-        source="manual",
-        transfer_group_id=uuid.uuid4(),
-    )
-    db.add(leg)
-    db.flush()
+@pytest.mark.parametrize("leg", [0, 1], ids=["from the out leg", "from the in leg"])
+def test_undoing_a_transfer_reverses_both_legs(client: TestClient, db: Session, leg: int) -> None:
+    chase = create_account(client, name="Chase Ultimate Rewards", kind="bank")
+    hyatt = create_account(client)
+    out_leg, in_leg = add_transfer(db, chase, hyatt, 2_000)
+    target = (out_leg, in_leg)[leg]
 
-    response = client.post(reversal_url(account_id, leg.id))
+    reversals = reverse(client, target.account_id, target.id)
+
+    assert [(r["account_id"], r["points"], r["reverses_event_id"]) for r in reversals] == [
+        (chase, 2_000, out_leg.id),
+        (hyatt, -2_000, in_leg.id),
+    ]
+
+
+def test_undoing_a_transfer_restores_both_balances(client: TestClient, db: Session) -> None:
+    chase = create_account(client, name="Chase Ultimate Rewards", kind="bank")
+    hyatt = create_account(client)
+    create_event(client, chase, "earn", 5_000)
+    out_leg, _ = add_transfer(db, chase, hyatt, 2_000)
+    reverse(client, chase, out_leg.id)
+
+    points = (points_of(client, chase), points_of(client, hyatt))
+
+    assert points == (5_000, 0)
+
+
+def test_undoing_a_transfer_with_a_leg_already_reversed_is_a_conflict(
+    client: TestClient, db: Session
+) -> None:
+    chase = create_account(client, name="Chase Ultimate Rewards", kind="bank")
+    hyatt = create_account(client)
+    out_leg, in_leg = add_transfer(db, chase, hyatt, 2_000)
+    reverse_directly(db, in_leg)
+
+    response = client.post(reversal_url(chase, out_leg.id))
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        f"Event {out_leg.id}, or another event in its operation, has already been reversed."
+    )
+
+
+def test_conflict_mid_transfer_writes_no_reversals(client: TestClient, db: Session) -> None:
+    chase = create_account(client, name="Chase Ultimate Rewards", kind="bank")
+    hyatt = create_account(client)
+    out_leg, in_leg = add_transfer(db, chase, hyatt, 2_000)
+    reverse_directly(db, in_leg)
+
+    client.post(reversal_url(chase, out_leg.id))
+
+    # Only the direct one: the out leg's reversal was rolled back with the in leg's.
+    assert reversal_count(db) == 1
+
+
+def test_rule_failure_mid_transfer_writes_no_reversals(client: TestClient, db: Session) -> None:
+    chase = create_account(client, name="Chase Ultimate Rewards", kind="bank")
+    hyatt = create_account(client)
+    # An in leg past the points cap, which only a direct insert can write, fails record_event
+    # after the out leg's reversal is already in the session.
+    out_leg, _ = add_transfer(db, chase, hyatt, 2_000, in_points=2 * 10**12)
+
+    response = client.post(reversal_url(chase, out_leg.id))
 
     assert response.status_code == 422
-    assert response.json()["detail"] == (
-        f"Event {leg.id} is one leg of a transfer; reverse the whole transfer instead."
-    )
+    assert reversal_count(db) == 0
+    assert db.get(LedgerEvent, out_leg.id) is not None
+
+
+def test_undo_on_an_account_opening_tomorrow_in_utc_is_allowed(client: TestClient) -> None:
+    tomorrow = datetime.now(UTC).date() + timedelta(days=1)
+    account_id = create_account(client, opened_on=tomorrow.isoformat())
+    # The first instant the account allows: midnight of opened_on in UTC+14.
+    first_allowed = datetime.combine(tomorrow, datetime.min.time(), tzinfo=UTC) - timedelta(hours=14)
+    original = create_event(client, account_id, occurred_at=first_allowed.isoformat())
+
+    [reversal] = reverse(client, account_id, original["id"])
+
+    assert datetime.fromisoformat(reversal["occurred_at"]) >= first_allowed
+
+
+def test_undoing_a_transfer_from_an_account_without_the_leg_is_not_found(
+    client: TestClient, db: Session
+) -> None:
+    chase = create_account(client, name="Chase Ultimate Rewards", kind="bank")
+    hyatt = create_account(client)
+    out_leg, _ = add_transfer(db, chase, hyatt, 2_000)
+
+    response = client.post(reversal_url(hyatt, out_leg.id))
+
+    assert response.status_code == 404
 
 
 def test_reversal_on_unknown_account_is_not_found(client: TestClient) -> None:

@@ -6,7 +6,7 @@ from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.ledger import latest_occurred_at
+from app.ledger import MAX_POINTS, latest_occurred_at
 
 # Mirrors ck_ledger_events_kind.
 LedgerEventKind = Literal[
@@ -18,10 +18,6 @@ ManualEventKind = Literal["earn", "burn", "expire", "adjust"]
 
 # Mirrors ck_ledger_events_source.
 LedgerEventSource = Literal["manual", "csv", "email", "reconciliation"]
-
-# Far below BIGINT, so the account_balances SUM can't overflow, and below 2**53, so JS numbers stay exact.
-# Symmetric, so negating any accepted value (a reversal) stays in range.
-MAX_POINTS = 10**12
 
 # Also the floor for opened_on, which the route checks later. Kept here so far years Postgres
 # stores but psycopg can't read back (such as year 1 BC or 10000 UTC) never reach the database.
@@ -81,3 +77,10 @@ class LedgerEventPage(BaseModel):
     events: list[LedgerEventRead]
     # Pass back as ?cursor= for the next page; null on the last page.
     next_cursor: str | None
+
+
+class ReversalsRead(BaseModel):
+    """POST .../reversal response: one reversal per event in the undone operation."""
+
+    # A list even for a single event, so a transfer's two reversals fit the same shape.
+    reversals: list[LedgerEventRead]
