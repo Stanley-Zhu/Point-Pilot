@@ -101,7 +101,7 @@ def test_second_active_account_in_the_same_program_is_a_conflict(client: TestCli
 
     assert response.status_code == 409
     assert response.json()["detail"] == (
-        f"Program {program_id} already has an account that isn't closed."
+        f"Program {program_id} already has an open account. Close it first to add a new one."
     )
 
 

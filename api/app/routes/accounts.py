@@ -55,14 +55,16 @@ def create_account(body: AccountCreate, db: DbSession) -> AccountRead:
             ) from exc
         # The partial unique index decides, rather than checking first: two requests at once
         # would both pass a check, but only one insert wins. Only closed accounts don't count.
-        # The message says "isn't closed" rather than "active" so it stays true for any
-        # other status that holds the program, such as a future 'suspended'.
+        # The message says "open", the plain opposite of closed, so it stays true for any
+        # other status that holds the program, such as a future 'suspended'. It also tells
+        # the user how to resolve the conflict.
         if isinstance(orig, errors.UniqueViolation) and (
             orig.diag.constraint_name == "uq_accounts_program_id_not_closed"
         ):
             raise HTTPException(
                 status.HTTP_409_CONFLICT,
-                f"Program {body.program_id} already has an account that isn't closed.",
+                f"Program {body.program_id} already has an open account. "
+                "Close it first to add a new one.",
             ) from exc
         raise
     return AccountRead.model_validate(account)
