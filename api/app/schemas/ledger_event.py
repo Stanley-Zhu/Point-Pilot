@@ -1,21 +1,25 @@
 """Ledger event request and response shapes."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
-from app.ledger import MAX_POINTS, LedgerEventKind, LedgerEventSource, latest_occurred_at
+from app.ledger import (
+    EARLIEST_OCCURRED_AT,
+    MAX_POINTS,
+    LedgerEventKind,
+    LedgerEventSource,
+    latest_occurred_at,
+)
 
 # Mirrors ck_ledger_events_kind, minus transfers (two linked events) and reversals (their own route).
 ManualEventKind = Literal["earn", "burn", "expire", "adjust"]
 
-# Also the floor for opened_on, which the route checks later. Kept here so far years Postgres
-# stores but psycopg can't read back (such as year 1 BC or 10000 UTC) never reach the database.
-EARLIEST_OCCURRED_AT = datetime(1970, 1, 1, tzinfo=UTC)
 
 
+# The points cap, occurred_at range and AwareDatetime back up API input; record_event is the authority.
 class LedgerEventCreate(BaseModel):
     # No source or external_ref: an event recorded through the API is always 'manual'.
     # The sign is checked by record_event, with every other ledger rule.

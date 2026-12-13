@@ -69,4 +69,5 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   reversal target, points cap, dates) and raises `LedgerRuleError`; the database CHECKs stay as
   a backstop. Why: writers that add many events and commit once (CSV import, email worker) get
   a per-event error instead of an unattributable failure at commit, and the rules live in one
-  place.
+  place. The Pydantic schema keeps its points cap and occurred_at range as a backup for API
+  input, sharing record_event's constants; record_event stays the authority.

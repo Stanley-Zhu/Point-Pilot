@@ -84,6 +84,14 @@ def test_record_event_does_not_commit(db: Session, account: Account) -> None:
     assert event_count(db) == 0
 
 
+def test_record_event_rejects_occurred_at_without_a_time_zone(
+    db: Session, account: Account
+) -> None:
+    assert_rejected(
+        db, account, "occurred_at must include a time zone", occurred_at=datetime(2026, 11, 1)
+    )
+
+
 def test_record_event_rejects_occurred_at_before_opened_on(db: Session, account: Account) -> None:
     assert_rejected(db, account, "opened_on", occurred_at=datetime(2019, 12, 1, tzinfo=UTC))
 

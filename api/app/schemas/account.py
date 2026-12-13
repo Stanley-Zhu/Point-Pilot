@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.ledger import latest_opened_on, today_utc
+from app.ledger import EARLIEST_OCCURRED_AT, latest_opened_on, today_utc
 
 # Mirrors ck_accounts_status.
 AccountStatus = Literal["active", "closed"]
@@ -18,7 +18,7 @@ class AccountCreate(BaseModel):
     member_ref: str | None = Field(default=None, max_length=4)
     expires_at: date | None = None
     # Not before 1970, occurred_at's floor, so any account can hold events from its first day.
-    opened_on: date = Field(default_factory=today_utc, ge=date(1970, 1, 1))
+    opened_on: date = Field(default_factory=today_utc, ge=EARLIEST_OCCURRED_AT.date())
 
     @field_validator("opened_on")
     @classmethod

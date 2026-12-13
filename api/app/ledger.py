@@ -32,6 +32,9 @@ NEGATIVE_KINDS = ("burn", "transfer_out", "expire")
 MAX_POINTS = 10**12
 # A day of slack for clock skew and time zones; the ledger records what has already happened.
 FUTURE_SLACK = timedelta(days=1)
+# No loyalty program predates it. Also keeps far years Postgres stores but psycopg can't read
+# back (such as year 1 BC or 10000 UTC) out of the database.
+EARLIEST_OCCURRED_AT = datetime(1970, 1, 1, tzinfo=UTC)
 # UTC+14 is the earliest time zone, so its midnight is the first instant any date can begin.
 EARLIEST_ZONE_OFFSET = timedelta(hours=14)
 
@@ -59,6 +62,9 @@ def earliest_occurred_at(opened_on: date) -> datetime:
 
 def validate_occurred_at(account: Account, occurred_at: datetime) -> None:
     """occurred_at must fall between the account's opened_on and now + 1 day."""
+    # Checked first: comparing a naive datetime with an aware one raises TypeError.
+    if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
+        raise LedgerRuleError("occurred_at must include a time zone.")
     # opened_on has no time zone, so it counts from the start of that day in UTC+14, the earliest.
     if occurred_at < earliest_occurred_at(account.opened_on):
         raise LedgerRuleError(
