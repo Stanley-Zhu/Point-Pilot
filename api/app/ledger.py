@@ -108,17 +108,19 @@ def operation_of(db: Session, event: LedgerEvent) -> list[LedgerEvent]:
     return [event]
 
 
-def reverse_operation(db: Session, event: LedgerEvent) -> list[LedgerEvent]:
+def reverse_operation(
+    db: Session, event: LedgerEvent, now: datetime | None = None
+) -> list[LedgerEvent]:
     """Add a reversal for every event in the event's operation. The caller commits.
 
     Doesn't check for earlier reversals: the UNIQUE on reverses_event_id fails the commit,
-    which also catches two undos racing.
+    which also catches two undos racing. `now` is the undo time; tests pass it to pin the clock.
     """
     if event.kind == "reversal":
         raise LedgerRuleError(
             f"Event {event.id} is a reversal; undoing a reversal is not supported."
         )
-    now = datetime.now(UTC)
+    now = now or datetime.now(UTC)
     reversals = []
     for original in operation_of(db, event):
         account = db.get_one(Account, original.account_id)

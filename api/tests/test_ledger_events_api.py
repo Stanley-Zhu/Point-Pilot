@@ -689,18 +689,6 @@ def test_rule_failure_mid_transfer_writes_no_reversals(client: TestClient, db: S
     assert db.get(LedgerEvent, out_leg.id) is not None
 
 
-def test_undo_on_an_account_opening_tomorrow_in_utc_is_allowed(client: TestClient) -> None:
-    tomorrow = datetime.now(UTC).date() + timedelta(days=1)
-    account_id = create_account(client, opened_on=tomorrow.isoformat())
-    # The first instant the account allows: midnight of opened_on in UTC+14.
-    first_allowed = datetime.combine(tomorrow, datetime.min.time(), tzinfo=UTC) - timedelta(hours=14)
-    original = create_event(client, account_id, occurred_at=first_allowed.isoformat())
-
-    [reversal] = reverse(client, account_id, original["id"])
-
-    assert datetime.fromisoformat(reversal["occurred_at"]) >= first_allowed
-
-
 def test_undoing_a_transfer_from_an_account_without_the_leg_is_not_found(
     client: TestClient, db: Session
 ) -> None:

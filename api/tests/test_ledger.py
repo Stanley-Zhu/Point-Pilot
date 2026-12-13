@@ -1,4 +1,4 @@
-"""app.ledger.record_event, the one write path for ledger events, called directly."""
+"""app.ledger's write path, record_event and reverse_operation, called directly."""
 
 from datetime import UTC, date, datetime
 
@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.ledger import LedgerRuleError, record_event
+from app.ledger import LedgerRuleError, record_event, reverse_operation
 from app.models import Account, LedgerEvent, Program
 
 
@@ -79,3 +79,30 @@ def test_rejected_event_is_not_added(db: Session, account: Account) -> None:
     db.flush()
 
     assert event_count(db) == 0
+
+
+def test_reversal_before_the_accounts_first_instant_is_dated_at_that_instant(
+    db: Session, account: Account
+) -> None:
+    account.opened_on = date(2026, 6, 1)
+    original = record(db, account, occurred_at=datetime(2026, 6, 1, tzinfo=UTC))
+    db.flush()
+    # An hour before 2026-06-01 begins in UTC+14 (2026-05-31T10:00Z), the account's first instant.
+    now = datetime(2026, 5, 31, 9, tzinfo=UTC)
+
+    [reversal] = reverse_operation(db, original, now=now)
+
+    assert reversal.occurred_at == datetime(2026, 5, 31, 10, tzinfo=UTC)
+
+
+def test_reversal_after_the_accounts_first_instant_is_dated_now(
+    db: Session, account: Account
+) -> None:
+    account.opened_on = date(2026, 6, 1)
+    original = record(db, account, occurred_at=datetime(2026, 6, 1, tzinfo=UTC))
+    db.flush()
+    now = datetime(2026, 7, 1, 12, tzinfo=UTC)
+
+    [reversal] = reverse_operation(db, original, now=now)
+
+    assert reversal.occurred_at == now
