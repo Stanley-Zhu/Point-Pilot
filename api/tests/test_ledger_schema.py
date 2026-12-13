@@ -74,7 +74,17 @@ def test_member_ref_keeps_only_last_4(db: Session, account: Account) -> None:
 
 def test_second_active_account_in_a_program_is_rejected(db: Session, account: Account) -> None:
     second = Account(program_id=account.program_id)
-    assert_rejected(db, second, "uq_accounts_program_id_active")
+    assert_rejected(db, second, "uq_accounts_program_id_not_closed")
+
+
+def test_one_account_per_program_index_counts_every_status_except_closed(db: Session) -> None:
+    # ck_accounts_status allows only active and closed today, so no row can show the
+    # difference from "= 'active'"; pin the predicate itself so a future status still counts.
+    query = text("SELECT indexdef FROM pg_indexes WHERE indexname = :name")
+
+    indexdef = db.execute(query, {"name": "uq_accounts_program_id_not_closed"}).scalar_one()
+
+    assert "WHERE (status <> 'closed'::text)" in indexdef
 
 
 def test_closed_account_cannot_be_reactivated_beside_an_active_one(
@@ -93,7 +103,7 @@ def test_closed_account_cannot_be_reactivated_beside_an_active_one(
 
     orig = exc_info.value.orig
     assert isinstance(orig, errors.UniqueViolation)
-    assert orig.diag.constraint_name == "uq_accounts_program_id_active"
+    assert orig.diag.constraint_name == "uq_accounts_program_id_not_closed"
 
 
 def test_snapshot_points_cannot_be_negative(db: Session, account: Account) -> None:

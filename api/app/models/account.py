@@ -14,14 +14,15 @@ class Account(Base):
         CheckConstraint("status IN ('active', 'closed')", name="status"),
         # Only the last 4 characters, so a full member number is never stored.
         CheckConstraint("char_length(member_ref) <= 4", name="member_ref_last_4"),
-        # At most one active account per program. Closed accounts don't count, so rejoining a
-        # program opens a new account and the closed one keeps its history. A partial unique
+        # At most one account per program that isn't closed. Any other status (a future
+        # 'suspended', say) still holds the program; only closing an account frees it, so
+        # rejoining opens a new account and the closed one keeps its history. A partial unique
         # index, since a UNIQUE constraint can't have a WHERE; named uq_ for what it enforces.
         Index(
-            "uq_accounts_program_id_active",
+            "uq_accounts_program_id_not_closed",
             "program_id",
             unique=True,
-            postgresql_where=text("status = 'active'"),
+            postgresql_where=text("status <> 'closed'"),
         ),
     )
 

@@ -40,3 +40,7 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   stay apart from web page routes wherever the app is hosted, even under a subpath such as
   host/pointpilot/; one dev-proxy rule covers every API path; and the version lets a breaking
   change ship as /api/v2 alongside v1.
+- 2026-12-13: An account counts toward the one-per-program limit unless it is closed (the index
+  uses `status <> 'closed'`, not `= 'active'`). Why: grey-area statuses such as a future
+  `suspended` should also block opening a new account; only closing an account frees the
+  program.
