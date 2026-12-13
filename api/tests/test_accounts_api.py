@@ -1,4 +1,4 @@
-"""The /accounts routes, called over HTTP through TestClient."""
+"""The /api/v1/accounts routes, called over HTTP through TestClient."""
 
 from datetime import UTC, datetime
 from typing import Any
@@ -12,14 +12,14 @@ HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
 
 
 def create_program(client: TestClient, **overrides: object) -> int:
-    response = client.post("/programs", json={**HYATT, **overrides})
+    response = client.post("/api/v1/programs", json={**HYATT, **overrides})
     assert response.status_code == 201, response.text
     return response.json()["id"]
 
 
 def create(client: TestClient, program_id: int, **overrides: object) -> dict[str, Any]:
     """POST a valid account; tests override only the fields they are checking."""
-    response = client.post("/accounts", json={"program_id": program_id, **overrides})
+    response = client.post("/api/v1/accounts", json={"program_id": program_id, **overrides})
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -63,7 +63,7 @@ def test_create_saves_the_row(client: TestClient, db: Session) -> None:
 
 
 def test_unknown_program_is_unprocessable(client: TestClient) -> None:
-    response = client.post("/accounts", json={"program_id": 999999})
+    response = client.post("/api/v1/accounts", json={"program_id": 999999})
 
     assert response.status_code == 422
     assert response.json()["detail"] == "Program 999999 not found."
@@ -71,7 +71,7 @@ def test_unknown_program_is_unprocessable(client: TestClient) -> None:
 
 def test_failed_create_leaves_the_session_usable(client: TestClient) -> None:
     program_id = create_program(client)
-    client.post("/accounts", json={"program_id": 999999})
+    client.post("/api/v1/accounts", json={"program_id": 999999})
 
     # The route rolled back, so the next request on the same session still works.
     create(client, program_id)
@@ -79,7 +79,7 @@ def test_failed_create_leaves_the_session_usable(client: TestClient) -> None:
 
 def test_member_ref_longer_than_4_is_rejected_before_the_database(client: TestClient) -> None:
     response = client.post(
-        "/accounts", json={"program_id": create_program(client), "member_ref": "12345"}
+        "/api/v1/accounts", json={"program_id": create_program(client), "member_ref": "12345"}
     )
 
     assert response.status_code == 422
@@ -97,7 +97,7 @@ def test_second_active_account_in_the_same_program_is_a_conflict(client: TestCli
     program_id = create_program(client)
     create(client, program_id)
 
-    response = client.post("/accounts", json={"program_id": program_id})
+    response = client.post("/api/v1/accounts", json={"program_id": program_id})
 
     assert response.status_code == 409
     assert response.json()["detail"] == f"Program {program_id} already has an active account."
@@ -106,7 +106,7 @@ def test_second_active_account_in_the_same_program_is_a_conflict(client: TestCli
 def test_conflict_leaves_the_session_usable(client: TestClient) -> None:
     program_id = create_program(client)
     create(client, program_id)
-    client.post("/accounts", json={"program_id": program_id})
+    client.post("/api/v1/accounts", json={"program_id": program_id})
 
     # The route rolled back, so the next request on the same session still works.
     create(client, create_program(client, name="Marriott Bonvoy"))
@@ -130,7 +130,7 @@ def test_rejoined_account_starts_at_zero_while_the_closed_one_keeps_its_points(
 ) -> None:
     program_id = create_program(client)
     old = create(client, program_id)
-    # No POST /events yet, so write the ledger event through the session directly.
+    # No POST /api/v1/events yet, so write the ledger event through the session directly.
     db.add(
         LedgerEvent(
             account_id=old["id"],
@@ -143,7 +143,7 @@ def test_rejoined_account_starts_at_zero_while_the_closed_one_keeps_its_points(
     close(db, old["id"])
     rejoined = create(client, program_id)
 
-    balances = client.get("/balances").json()["accounts"]
+    balances = client.get("/api/v1/balances").json()["accounts"]
 
     points = {(a["account_id"], a["status"]): a["points"] for a in balances}
     assert points == {(old["id"], "closed"): 12_000, (rejoined["id"], "active"): 0}
@@ -160,7 +160,7 @@ def test_active_accounts_in_different_programs_are_allowed(client: TestClient) -
 
 
 def test_list_with_no_accounts_is_empty(client: TestClient) -> None:
-    response = client.get("/accounts")
+    response = client.get("/api/v1/accounts")
 
     assert response.status_code == 200
     assert response.json() == []
@@ -180,7 +180,7 @@ def test_list_returns_every_account_by_id_with_its_full_shape(
     saved.member_ref = "1234"
     db.flush()
 
-    response = client.get("/accounts")
+    response = client.get("/api/v1/accounts")
 
     assert response.status_code == 200
     assert response.json() == [
@@ -207,7 +207,7 @@ def test_list_includes_closed_accounts_with_their_status(
     account = create(client, create_program(client))
     close(db, account["id"])
 
-    response = client.get("/accounts")
+    response = client.get("/api/v1/accounts")
 
     assert [(a["id"], a["status"]) for a in response.json()] == [(account["id"], "closed")]
 
@@ -216,7 +216,7 @@ def test_get_returns_the_account_with_its_full_shape(client: TestClient) -> None
     program_id = create_program(client)
     account = create(client, program_id, member_ref="1234", expires_at="2027-06-30")
 
-    response = client.get(f"/accounts/{account['id']}")
+    response = client.get(f"/api/v1/accounts/{account['id']}")
 
     assert response.status_code == 200
     assert response.json() == {
@@ -229,14 +229,14 @@ def test_get_returns_the_account_with_its_full_shape(client: TestClient) -> None
 
 
 def test_get_unknown_account_is_not_found(client: TestClient) -> None:
-    response = client.get("/accounts/999999")
+    response = client.get("/api/v1/accounts/999999")
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Account 999999 not found."
 
 
 def test_get_non_integer_id_is_rejected_before_the_database(client: TestClient) -> None:
-    response = client.get("/accounts/abc")
+    response = client.get("/api/v1/accounts/abc")
 
     assert response.status_code == 422
     # Pydantic's error shape for the path parameter, not the route's 404 string.
@@ -244,13 +244,13 @@ def test_get_non_integer_id_is_rejected_before_the_database(client: TestClient) 
 
 
 def test_get_id_past_bigint_is_rejected_before_the_database(client: TestClient) -> None:
-    response = client.get(f"/accounts/{2**63}")
+    response = client.get(f"/api/v1/accounts/{2**63}")
 
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["path", "account_id"]
 
 
 def test_get_id_below_1_is_rejected_before_the_database(client: TestClient) -> None:
-    response = client.get("/accounts/0")
+    response = client.get("/api/v1/accounts/0")
 
     assert response.status_code == 422

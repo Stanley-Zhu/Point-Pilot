@@ -1,6 +1,6 @@
-"""The /balances route, called over HTTP through TestClient.
+"""The /api/v1/balances route, called over HTTP through TestClient.
 
-There is no POST /events yet, so tests write ledger events through the session directly.
+There is no POST /api/v1/events yet, so tests write ledger events through the session directly.
 """
 
 import uuid
@@ -42,13 +42,13 @@ def add_event(db: Session, account: Account, kind: str, points: int, **fields: o
 
 
 def get_balances(client: TestClient) -> list[dict[str, Any]]:
-    response = client.get("/balances")
+    response = client.get("/api/v1/balances")
     assert response.status_code == 200, response.text
     return response.json()["accounts"]
 
 
 def test_no_accounts_returns_an_empty_list(client: TestClient) -> None:
-    response = client.get("/balances")
+    response = client.get("/api/v1/balances")
 
     assert response.status_code == 200
     assert response.json() == {"accounts": []}

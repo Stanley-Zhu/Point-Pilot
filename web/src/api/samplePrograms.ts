@@ -1,7 +1,7 @@
 import type { ProgramRead } from "./programs";
 
 /*
- * Sample GET /programs response for VITE_USE_SAMPLE=true, in the API's real shape and order
+ * Sample GET /api/v1/programs response for VITE_USE_SAMPLE=true, in the API's real shape and order
  * (by name). sampleBalances builds its accounts from these, so the two screens agree.
  */
 const SAMPLE_PROGRAMS: readonly ProgramRead[] = [

@@ -15,7 +15,7 @@ export interface ProgramRead {
   expiry_rule: string | null;
 }
 
-/** GET /programs returns a bare array, already ordered by name. */
+/** GET /api/v1/programs returns a bare array, already ordered by name. */
 export async function fetchPrograms(): Promise<ProgramRead[]> {
   if (USE_SAMPLE) {
     // Dynamic import keeps the sample data out of the main bundle when it isn't used.

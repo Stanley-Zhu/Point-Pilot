@@ -22,7 +22,7 @@ def list_accounts(db: DbSession) -> list[AccountRead]:
     """Every account, closed ones included, ordered by id.
 
     Single-user for now, so "the user's accounts" is every row. Closed accounts stay in the
-    list with their status, as on /balances, so an account is never hidden by closing it.
+    list with their status, as on /api/v1/balances, so an account is never hidden by closing it.
     """
     accounts = db.scalars(select(Account).order_by(Account.id))
     return [AccountRead.model_validate(account) for account in accounts]
