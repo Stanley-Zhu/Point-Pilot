@@ -118,7 +118,7 @@ Every path is under `/api/v1`, including `/health` and the docs; nothing is serv
 | `GET /api/v1/accounts` | List every account, closed ones included, ordered by id |
 | `GET /api/v1/accounts/{id}` | One account's details (404 if it does not exist) |
 | `POST /api/v1/accounts/{id}/events` | Record a manual `earn`, `burn`, `expire` or `adjust` event; points must be positive for earn, negative for burn and expire, and non-zero for adjust (404 if the account does not exist, 422 for a bad kind or sign, points beyond ±10^12, or `occurred_at` before the account's `opened_on` began in any time zone (midnight UTC+14) or more than a day ahead) |
-| `GET /api/v1/accounts/{id}/events` | The account's ledger events, newest `occurred_at` first (404 if the account does not exist) |
+| `GET /api/v1/accounts/{id}/events` | One page of the account's ledger events, newest `occurred_at` first: `{"events": [...], "next_cursor": ...}`. `?limit=` sets the page size (default 25, 1 to 100); pass `next_cursor` back as `?cursor=` for the next page, which is null on the last one (404 if the account does not exist, 422 for a bad limit or cursor) |
 | `POST /api/v1/accounts/{id}/events/{event_id}/reversal` | Undo an event by writing an opposite `reversal` event (404 if the event is not on that account, 409 if already reversed, 422 if the event is itself a reversal or one leg of a transfer) |
 | `GET /api/v1/balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |
 

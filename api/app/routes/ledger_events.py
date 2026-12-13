@@ -3,40 +3,82 @@
 The ledger is append-only, so there is no update or delete; undo writes a new reversal event.
 """
 
+import base64
+import binascii
+from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Path, status
+from fastapi import APIRouter, HTTPException, Path, Query, status
 from psycopg import errors
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from app.db import DbSession
 from app.ledger import LedgerRuleError, validate_occurred_at
 from app.models import Account, LedgerEvent
-from app.schemas.ledger_event import LedgerEventCreate, LedgerEventRead
+from app.schemas.ledger_event import LedgerEventCreate, LedgerEventPage, LedgerEventRead
 
 router = APIRouter(prefix="/accounts/{account_id}/events", tags=["ledger events"])
 
 # ids are BIGINT. An id past its range would fail in Postgres as a 500, so reject it here as a 422.
-AccountId = Annotated[int, Path(ge=1, le=2**63 - 1)]
-EventId = Annotated[int, Path(ge=1, le=2**63 - 1)]
+BIGINT_MAX = 2**63 - 1
+AccountId = Annotated[int, Path(ge=1, le=BIGINT_MAX)]
+EventId = Annotated[int, Path(ge=1, le=BIGINT_MAX)]
 
 
 def account_not_found(account_id: int) -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, f"Account {account_id} not found.")
 
 
+def encode_cursor(event: LedgerEvent) -> str:
+    """The last row's sort key. Opaque to clients, so its format can change without breaking them."""
+    raw = f"{event.occurred_at.isoformat()}|{event.id}"
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def decode_cursor(cursor: str) -> tuple[datetime, int]:
+    invalid = HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "cursor is not valid.")
+    try:
+        occurred_at_text, id_text = base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
+        occurred_at = datetime.fromisoformat(occurred_at_text)
+        event_id = int(id_text)
+    except (binascii.Error, UnicodeError, ValueError) as exc:
+        raise invalid from exc
+    # A naive time would take the session's time zone, and an id past BIGINT would be a 500.
+    if occurred_at.tzinfo is None or not 1 <= event_id <= BIGINT_MAX:
+        raise invalid
+    return occurred_at, event_id
+
+
 @router.get("")
-def list_events(account_id: AccountId, db: DbSession) -> list[LedgerEventRead]:
-    """The account's events, newest first; id breaks ties between events at the same time."""
+def list_events(
+    account_id: AccountId,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    cursor: str | None = None,
+) -> LedgerEventPage:
+    """The account's events, newest first; id breaks ties between events at the same time.
+
+    Keyset paging on (occurred_at, id), so events added meanwhile never shift or repeat a page.
+    """
     if db.get(Account, account_id) is None:
         raise account_not_found(account_id)
-    events = db.scalars(
+    after = decode_cursor(cursor) if cursor is not None else None
+    query = (
         select(LedgerEvent)
         .where(LedgerEvent.account_id == account_id)
         .order_by(LedgerEvent.occurred_at.desc(), LedgerEvent.id.desc())
+        # One extra row says whether another page exists, without a COUNT.
+        .limit(limit + 1)
     )
-    return [LedgerEventRead.model_validate(event) for event in events]
+    if after is not None:
+        query = query.where(tuple_(LedgerEvent.occurred_at, LedgerEvent.id) < after)
+    events = list(db.scalars(query))
+    page = events[:limit]
+    next_cursor = encode_cursor(page[-1]) if len(events) > limit else None
+    return LedgerEventPage(
+        events=[LedgerEventRead.model_validate(event) for event in page], next_cursor=next_cursor
+    )
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)

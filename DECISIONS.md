@@ -51,3 +51,10 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   day, checked in the API (a shared function), not by a database trigger. Why: it's input
   validation with no race to guard against, a 422 naming the field is clearer, and every writer
   (routes, CSV import, email worker) is Python that can call the same check.
+- 2026-12-13: A reversal's `occurred_at` is when the reversal was made, not the original event's
+  time. Why: the original's date stays reachable through `reverses_event_id`, so nothing is lost,
+  and the ledger records when the correction actually happened.
+- 2026-12-13: Event lists are paginated: `{"events": [...], "next_cursor": ...}`, with a
+  client-set page size (default 25, max 100) and keyset paging on (`occurred_at`, `id`). Why: CSV
+  and email import will make histories long, adding an envelope later would break v1, and keyset
+  pages don't shift when new events arrive.

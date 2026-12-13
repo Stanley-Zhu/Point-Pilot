@@ -1,5 +1,6 @@
 """The /api/v1/accounts/{account_id}/events routes, called over HTTP through TestClient."""
 
+import base64
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -254,7 +255,7 @@ def test_rejected_occurred_at_saves_nothing(client: TestClient) -> None:
 
     response = client.get(events_url(account_id))
 
-    assert response.json() == []
+    assert response.json()["events"] == []
 
 
 def test_source_and_external_ref_in_the_body_are_ignored(client: TestClient) -> None:
@@ -303,11 +304,11 @@ def test_recorded_events_are_summed_into_the_balance(client: TestClient) -> None
     assert points == 3_850
 
 
-def test_list_for_an_account_with_no_events_is_empty(client: TestClient) -> None:
+def test_list_for_an_account_with_no_events_is_an_empty_page(client: TestClient) -> None:
     response = client.get(events_url(create_account(client)))
 
     assert response.status_code == 200
-    assert response.json() == []
+    assert response.json() == {"events": [], "next_cursor": None}
 
 
 def test_list_is_newest_occurred_at_first(client: TestClient) -> None:
@@ -318,7 +319,7 @@ def test_list_is_newest_occurred_at_first(client: TestClient) -> None:
 
     response = client.get(events_url(account_id))
 
-    assert [e["id"] for e in response.json()] == [newer["id"], middle["id"], older["id"]]
+    assert [e["id"] for e in response.json()["events"]] == [newer["id"], middle["id"], older["id"]]
 
 
 def test_list_breaks_occurred_at_ties_by_newest_id(client: TestClient) -> None:
@@ -328,7 +329,7 @@ def test_list_breaks_occurred_at_ties_by_newest_id(client: TestClient) -> None:
 
     response = client.get(events_url(account_id))
 
-    assert [e["id"] for e in response.json()] == [second["id"], first["id"]]
+    assert [e["id"] for e in response.json()["events"]] == [second["id"], first["id"]]
 
 
 def test_list_only_returns_that_accounts_events(client: TestClient) -> None:
@@ -339,7 +340,137 @@ def test_list_only_returns_that_accounts_events(client: TestClient) -> None:
 
     response = client.get(events_url(marriott))
 
-    assert response.json() == [marriott_event]
+    assert response.json()["events"] == [marriott_event]
+
+
+def create_events(client: TestClient, account_id: int, count: int) -> list[int]:
+    """count events a minute apart; returns their ids newest first, the order the list uses."""
+    ids = [
+        create_event(client, account_id, occurred_at=f"2026-11-01T09:{minute:02d}:00Z")["id"]
+        for minute in range(count)
+    ]
+    return ids[::-1]
+
+
+def list_page(client: TestClient, account_id: int, **params: object) -> dict[str, Any]:
+    response = client.get(events_url(account_id), params=params)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_list_returns_25_events_by_default(client: TestClient) -> None:
+    account_id = create_account(client)
+    ids = create_events(client, account_id, 26)
+
+    page = list_page(client, account_id)
+
+    assert [e["id"] for e in page["events"]] == ids[:25]
+    assert page["next_cursor"] is not None
+
+
+def test_list_returns_the_requested_limit(client: TestClient) -> None:
+    account_id = create_account(client)
+    ids = create_events(client, account_id, 5)
+
+    page = list_page(client, account_id, limit=2)
+
+    assert [e["id"] for e in page["events"]] == ids[:2]
+
+
+def test_list_accepts_a_limit_of_100(client: TestClient) -> None:
+    account_id = create_account(client)
+    ids = create_events(client, account_id, 3)
+
+    page = list_page(client, account_id, limit=100)
+
+    assert [e["id"] for e in page["events"]] == ids
+
+
+@pytest.mark.parametrize("limit", [0, 101])
+def test_list_limit_outside_1_to_100_is_unprocessable(client: TestClient, limit: int) -> None:
+    response = client.get(events_url(create_account(client)), params={"limit": limit})
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", "limit"]
+
+
+def test_walking_the_pages_returns_every_event_once_in_order(client: TestClient) -> None:
+    account_id = create_account(client)
+    ids = create_events(client, account_id, 6)
+    # Same occurred_at as the oldest, so the second page ends inside a tie broken by id.
+    tied = create_event(client, account_id, occurred_at="2026-11-01T09:00:00Z")["id"]
+    expected = ids[:-1] + [tied, ids[-1]]
+    seen: list[int] = []
+    cursor = None
+
+    while True:
+        params: dict[str, object] = {"limit": 3}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = list_page(client, account_id, **params)
+        seen += [e["id"] for e in page["events"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+
+    assert seen == expected
+
+
+def test_last_page_has_a_null_next_cursor(client: TestClient) -> None:
+    account_id = create_account(client)
+    ids = create_events(client, account_id, 3)
+    first = list_page(client, account_id, limit=2)
+
+    last = list_page(client, account_id, limit=2, cursor=first["next_cursor"])
+
+    assert [e["id"] for e in last["events"]] == ids[2:]
+    assert last["next_cursor"] is None
+
+
+def test_a_full_last_page_has_a_null_next_cursor(client: TestClient) -> None:
+    account_id = create_account(client)
+    create_events(client, account_id, 2)
+
+    page = list_page(client, account_id, limit=2)
+
+    assert page["next_cursor"] is None
+
+
+def test_events_added_after_the_first_page_do_not_shift_the_next(client: TestClient) -> None:
+    account_id = create_account(client)
+    ids = create_events(client, account_id, 4)
+    first = list_page(client, account_id, limit=2)
+    create_event(client, account_id, occurred_at="2026-11-02T00:00:00Z")
+
+    second = list_page(client, account_id, limit=2, cursor=first["next_cursor"])
+
+    assert [e["id"] for e in second["events"]] == ids[2:]
+
+
+def test_malformed_cursor_that_is_not_base64_is_unprocessable(client: TestClient) -> None:
+    response = client.get(events_url(create_account(client)), params={"cursor": "not base64!"})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "cursor is not valid."
+
+
+@pytest.mark.parametrize(
+    "decoded",
+    [
+        "no-separator",
+        "not-a-date|1",
+        "2026-11-01T09:00:00|1",  # no time zone
+        "2026-11-01T09:00:00+00:00|0",
+        f"2026-11-01T09:00:00+00:00|{2**63}",
+    ],
+)
+def test_malformed_cursor_contents_are_unprocessable(client: TestClient, decoded: str) -> None:
+    cursor = base64.urlsafe_b64encode(decoded.encode()).decode()
+
+    response = client.get(events_url(create_account(client)), params={"cursor": cursor})
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "cursor is not valid."
 
 
 def test_list_for_unknown_account_is_not_found(client: TestClient) -> None:
@@ -404,7 +535,7 @@ def test_reversal_leaves_the_original_event_unchanged(client: TestClient) -> Non
     original = create_event(client, account_id)
     reverse(client, account_id, original["id"])
 
-    events = client.get(events_url(account_id)).json()
+    events = client.get(events_url(account_id)).json()["events"]
 
     assert original in events
 

@@ -73,3 +73,11 @@ class LedgerEventRead(BaseModel):
     transfer_group_id: uuid.UUID | None
     reverses_event_id: int | None
     snapshot_id: int | None
+
+
+class LedgerEventPage(BaseModel):
+    """GET /api/v1/accounts/{account_id}/events response: one page, newest first."""
+
+    events: list[LedgerEventRead]
+    # Pass back as ?cursor= for the next page; null on the last page.
+    next_cursor: str | None
