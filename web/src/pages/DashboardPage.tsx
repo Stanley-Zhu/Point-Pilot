@@ -94,8 +94,8 @@ export default function DashboardPage() {
       <div className="point-pilot-state">
         <b>No accounts yet.</b>
         <span>
-          There's no form for this yet. Add a program with <code>POST /pointpilot/programs</code>,
-          then an account with <code>POST /pointpilot/accounts</code>, from the{" "}
+          There's no form for this yet. Add a program with <code>POST /api/v1/programs</code>,
+          then an account with <code>POST /api/v1/accounts</code>, from the{" "}
           <a className="point-pilot-link" href={API_DOCS_URL}>
             API docs
           </a>

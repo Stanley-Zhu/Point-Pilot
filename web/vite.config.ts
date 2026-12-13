@@ -17,15 +17,16 @@ export default defineConfig({
   server: {
     proxy: {
       /*
-       * The API serves everything under /pointpilot (see api/app/main.py), so one rule forwards
-       * every API path unchanged and new endpoints need no entry here. The browser stays
-       * same-origin, so the API needs no CORS setup. SPA routes such as /programs never start
-       * with /pointpilot/, so a refresh on them still gets index.html. `vite preview` reuses
-       * this proxy.
+       * The API serves everything under /api/v1 (see api/app/main.py), so one rule forwards
+       * every API path unchanged and new endpoints need no entry here. The rule matches /api/
+       * rather than /api/v1/ so a future /api/v2 served alongside v1 needs no change either.
+       * The browser stays same-origin, so the API needs no CORS setup. SPA routes such as
+       * /programs never start with /api/, so a refresh on them still gets index.html.
+       * `vite preview` reuses this proxy.
        */
-      // Trailing slash so only /pointpilot/... matches, never a page path that merely starts
-      // with the same letters.
-      '/pointpilot/': API_TARGET,
+      // Trailing slash so only /api/... matches, never a page path that merely starts with the
+      // same letters, such as a future /apidocs page.
+      '/api/': API_TARGET,
     },
   },
   test: {

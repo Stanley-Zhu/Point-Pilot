@@ -3,7 +3,7 @@ import { sampleBalances } from "./sampleBalances";
 import { samplePrograms } from "./samplePrograms";
 
 describe("sample data", () => {
-  it("lists sample programs by name, as GET /pointpilot/programs does", () => {
+  it("lists sample programs by name, as GET /api/v1/programs does", () => {
     const names = samplePrograms().map((p) => p.name);
 
     expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));

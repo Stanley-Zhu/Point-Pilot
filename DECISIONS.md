@@ -36,6 +36,7 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   a program opens a new account that starts at 0, rather than reopening the closed one, whose
   history stays with it. Why: a rejoined membership is a fresh account at the program, and the
   closed account's ledger stays intact.
-- 2026-12-12: The API is served under /pointpilot, including /health and the docs. Why: one
-  dev-proxy rule covers every API path, SPA page routes like `/programs` can never collide with
-  API paths, and production can serve the web build and the API from one origin without CORS.
+- 2026-12-13: The API is served under /api/v1, including /health and the docs. Why: API paths
+  stay apart from web page routes wherever the app is hosted, even under a subpath such as
+  host/pointpilot/; one dev-proxy rule covers every API path; and the version lets a breaking
+  change ship as /api/v2 alongside v1.

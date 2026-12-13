@@ -52,13 +52,13 @@ describe("DashboardPage", () => {
     expect(screen.getByText("Loading balances…")).toBeTruthy();
   });
 
-  it("requests the balances under the /pointpilot prefix the dev proxy forwards", async () => {
+  it("requests the balances under the /api/v1 prefix the dev proxy forwards", async () => {
     const fetchMock = mockFetchJson({ accounts: [] });
 
     renderPage();
 
     await vi.waitFor(() =>
-      expect(fetchMock).toHaveBeenCalledWith("/pointpilot/balances", expect.anything())
+      expect(fetchMock).toHaveBeenCalledWith("/api/v1/balances", expect.anything())
     );
   });
 
@@ -113,16 +113,16 @@ describe("DashboardPage", () => {
     renderPage();
 
     expect(await screen.findByText("No accounts yet.")).toBeTruthy();
-    expect(screen.getByText("POST /pointpilot/accounts")).toBeTruthy();
+    expect(screen.getByText("POST /api/v1/accounts")).toBeTruthy();
   });
 
-  it("links the empty state to the API docs under /pointpilot", async () => {
+  it("links the empty state to the API docs under /api/v1", async () => {
     mockFetchJson({ accounts: [] });
 
     renderPage();
 
     const link = await screen.findByRole("link", { name: "API docs" });
-    expect(link.getAttribute("href")).toBe("/pointpilot/docs");
+    expect(link.getAttribute("href")).toBe("/api/v1/docs");
   });
 
   it("shows each account's points and currency on its card", async () => {
