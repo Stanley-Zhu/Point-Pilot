@@ -76,6 +76,12 @@ def reverse_event(account_id: AccountId, event_id: EventId, db: DbSession) -> Le
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"Event {event_id} is a reversal; undoing a reversal is not supported.",
         )
+    # Undoing one leg would leave half a transfer; whole-transfer undo belongs with transfers.
+    if original.kind in ("transfer_in", "transfer_out"):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"Event {event_id} is one leg of a transfer; reverse the whole transfer instead.",
+        )
 
     reversal = LedgerEvent(
         account_id=account_id,

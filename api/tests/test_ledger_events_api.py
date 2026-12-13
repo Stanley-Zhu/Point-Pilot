@@ -1,6 +1,7 @@
 """The /api/v1/accounts/{account_id}/events routes, called over HTTP through TestClient."""
 
-from datetime import UTC, datetime
+import uuid
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -124,13 +125,68 @@ def test_kinds_other_than_the_manual_four_are_unprocessable(client: TestClient, 
     assert response.json()["detail"][0]["loc"] == ["body", "kind"]
 
 
-def test_points_past_bigint_are_rejected_before_the_database(client: TestClient) -> None:
-    body = {"kind": "earn", "points": 2**63, "occurred_at": OCCURRED_AT}
+@pytest.mark.parametrize(("kind", "points"), [("earn", 10**12), ("burn", -(10**12))])
+def test_points_at_the_limit_are_accepted(client: TestClient, kind: str, points: int) -> None:
+    event = create_event(client, create_account(client), kind, points)
+
+    assert event["points"] == points
+
+
+@pytest.mark.parametrize(("kind", "points"), [("earn", 10**12 + 1), ("burn", -(10**12) - 1)])
+def test_points_past_the_limit_are_unprocessable(client: TestClient, kind: str, points: int) -> None:
+    body = {"kind": kind, "points": points, "occurred_at": OCCURRED_AT}
 
     response = client.post(events_url(create_account(client)), json=body)
 
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["body", "points"]
+
+
+@pytest.mark.parametrize(
+    "occurred_at",
+    [
+        "1969-12-31T23:59:59Z",
+        # 1970-01-01T00:30 local is still 1969 in UTC.
+        "1970-01-01T00:30:00+01:00",
+        # Year 1 BC in UTC, which psycopg can't read back.
+        "0001-01-01T00:30:00+01:00",
+        # Year 10000 in UTC, which psycopg can't read back.
+        "9999-12-31T23:00:00-05:00",
+    ],
+)
+def test_occurred_at_outside_the_allowed_window_is_unprocessable(
+    client: TestClient, occurred_at: str
+) -> None:
+    body = {"kind": "earn", "points": 100, "occurred_at": occurred_at}
+
+    response = client.post(events_url(create_account(client)), json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "occurred_at"]
+
+
+def test_occurred_at_just_past_a_day_ahead_is_unprocessable(client: TestClient) -> None:
+    too_late = (datetime.now(UTC) + timedelta(days=1, minutes=5)).isoformat()
+    body = {"kind": "earn", "points": 100, "occurred_at": too_late}
+
+    response = client.post(events_url(create_account(client)), json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "occurred_at"]
+
+
+def test_occurred_at_at_the_earliest_bound_is_accepted(client: TestClient) -> None:
+    event = create_event(client, create_account(client), occurred_at="1970-01-01T00:00:00Z")
+
+    assert event["occurred_at"] == "1970-01-01T00:00:00Z"
+
+
+def test_occurred_at_within_a_day_ahead_is_accepted(client: TestClient) -> None:
+    soon = (datetime.now(UTC) + timedelta(hours=23)).isoformat()
+
+    event = create_event(client, create_account(client), occurred_at=soon)
+
+    assert event["kind"] == "earn"
 
 
 def test_occurred_at_without_a_time_zone_is_unprocessable(client: TestClient) -> None:
@@ -335,6 +391,31 @@ def test_reversing_a_reversal_is_unprocessable(client: TestClient) -> None:
     assert response.status_code == 422
     assert response.json()["detail"] == (
         f"Event {reversal['id']} is a reversal; undoing a reversal is not supported."
+    )
+
+
+@pytest.mark.parametrize(("kind", "points"), [("transfer_in", 2_000), ("transfer_out", -2_000)])
+def test_reversing_one_leg_of_a_transfer_is_unprocessable(
+    client: TestClient, db: Session, kind: str, points: int
+) -> None:
+    account_id = create_account(client)
+    # The API can't record transfers yet, so write the leg through the session directly.
+    leg = LedgerEvent(
+        account_id=account_id,
+        kind=kind,
+        points=points,
+        occurred_at=datetime.now(UTC),
+        source="manual",
+        transfer_group_id=uuid.uuid4(),
+    )
+    db.add(leg)
+    db.flush()
+
+    response = client.post(reversal_url(account_id, leg.id))
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        f"Event {leg.id} is one leg of a transfer; reverse the whole transfer instead."
     )
 
 

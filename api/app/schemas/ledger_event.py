@@ -1,10 +1,10 @@
 """Ledger event request and response shapes."""
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, Self
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Mirrors ck_ledger_events_kind.
 LedgerEventKind = Literal[
@@ -17,17 +17,34 @@ ManualEventKind = Literal["earn", "burn", "expire", "adjust"]
 # Mirrors ck_ledger_events_source.
 LedgerEventSource = Literal["manual", "csv", "email", "reconciliation"]
 
-# points is BIGINT. Symmetric bounds, so negating any accepted value (a reversal) stays in range.
-BIGINT_MAX = 2**63 - 1
+# Far below BIGINT, so the account_balances SUM can't overflow, and below 2**53, so JS numbers stay exact.
+# Symmetric, so negating any accepted value (a reversal) stays in range.
+MAX_POINTS = 10**12
+
+# Before any loyalty program existed, so older is a typo; also keeps far years Postgres stores
+# but psycopg can't read back (such as year 10000 UTC) out of the table.
+EARLIEST_OCCURRED_AT = datetime(1970, 1, 1, tzinfo=UTC)
+# A day of slack for clock skew and time zones; the ledger records what has already happened.
+FUTURE_SLACK = timedelta(days=1)
 
 
 class LedgerEventCreate(BaseModel):
     # No source or external_ref: an event recorded through the API is always 'manual'.
     kind: ManualEventKind
-    points: int = Field(ge=-BIGINT_MAX, le=BIGINT_MAX)
+    points: int = Field(ge=-MAX_POINTS, le=MAX_POINTS)
     # Aware only: a naive time would silently take the database session's time zone.
     occurred_at: AwareDatetime
     note: str | None = None
+
+    @field_validator("occurred_at")
+    @classmethod
+    def occurred_at_in_range(cls, value: datetime) -> datetime:
+        # Compared as aware datetimes, not converted: astimezone(UTC) overflows near year 1 or 9999.
+        if value < EARLIEST_OCCURRED_AT:
+            raise ValueError("occurred_at must not be before 1970-01-01T00:00:00Z.")
+        if value > datetime.now(UTC) + FUTURE_SLACK:
+            raise ValueError("occurred_at must not be more than a day in the future.")
+        return value
 
     @model_validator(mode="after")
     def sign_matches_kind(self) -> Self:
