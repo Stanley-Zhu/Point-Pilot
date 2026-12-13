@@ -94,6 +94,17 @@ def record_event(
     A broken rule raises LedgerRuleError before anything is added, so a writer that commits
     many events at once learns which one is bad. The database CHECKs stay as a backstop.
     """
+    _check_types(
+        kind=kind,
+        points=points,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        external_ref=external_ref,
+        transfer_group_id=transfer_group_id,
+        reverses_event_id=reverses_event_id,
+        snapshot_id=snapshot_id,
+    )
     _check_kind_and_source(kind, source)
     _check_points(kind, points)
     _check_links(kind, transfer_group_id, reverses_event_id)
@@ -112,6 +123,35 @@ def record_event(
     )
     db.add(event)
     return event
+
+
+# The type record_event expects for each argument it stores, and which may be None.
+_FIELD_TYPES = {
+    "kind": str,
+    "points": int,
+    "occurred_at": datetime,
+    "source": str,
+    "note": str,
+    "external_ref": str,
+    "transfer_group_id": uuid.UUID,
+    "reverses_event_id": int,
+    "snapshot_id": int,
+}
+_NULLABLE = {"note", "external_ref", "transfer_group_id", "reverses_event_id", "snapshot_id"}
+_TYPE_NAMES = {str: "a string", int: "an integer", datetime: "a datetime", uuid.UUID: "a UUID"}
+
+
+def _check_types(**fields: object) -> None:
+    # Callers like CSV import may pass unparsed values: a bool passes as an int, and the
+    # database would silently round a float into the append-only ledger.
+    for name, value in fields.items():
+        if value is None and name in _NULLABLE:
+            continue
+        expected = _FIELD_TYPES[name]
+        # Exactly int, since bool is an int subclass; a date fails, since it isn't a datetime.
+        ok = type(value) is int if expected is int else isinstance(value, expected)
+        if not ok:
+            raise LedgerRuleError(f"{name} must be {_TYPE_NAMES[expected]}.")
 
 
 def _check_kind_and_source(kind: str, source: str) -> None:

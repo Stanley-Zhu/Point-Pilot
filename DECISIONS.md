@@ -71,3 +71,9 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   a per-event error instead of an unattributable failure at commit, and the rules live in one
   place. The Pydantic schema keeps its points cap and occurred_at range as a backup for API
   input, sharing record_event's constants; record_event stays the authority.
+- 2026-12-13: `record_event()` checks the types of its arguments as well as the ledger rules.
+  Why: callers other than the API (CSV import, email worker) may pass unparsed values; a bool
+  passes as an int and a float would be silently rounded into the append-only ledger.
+- 2026-12-13: Event lists stay ordered by `occurred_at`; backdated imports landing behind a
+  client's cursor are left until a need arises (e.g. an insertion-ordered feed for sync or email
+  review).

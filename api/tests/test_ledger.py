@@ -231,3 +231,39 @@ def test_reversal_without_a_target_is_rejected(db: Session, account: Account) ->
 
 def test_target_on_a_non_reversal_is_rejected(db: Session, account: Account) -> None:
     assert_rejected(db, account, "reverses_event_id must be set", reverses_event_id=1)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("points", True, "points must be an integer"),
+        ("points", 1.5, "points must be an integer"),
+        ("points", "500", "points must be an integer"),
+        ("occurred_at", "2026-11-01T00:00:00Z", "occurred_at must be a datetime"),
+        ("occurred_at", date(2026, 11, 1), "occurred_at must be a datetime"),
+        ("kind", 1, "kind must be a string"),
+        ("source", None, "source must be a string"),
+        ("note", 42, "note must be a string"),
+        ("external_ref", 42, "external_ref must be a string"),
+        ("transfer_group_id", str(uuid.uuid4()), "transfer_group_id must be a UUID"),
+        ("reverses_event_id", "1", "reverses_event_id must be an integer"),
+        ("reverses_event_id", True, "reverses_event_id must be an integer"),
+        ("snapshot_id", 1.0, "snapshot_id must be an integer"),
+    ],
+)
+def test_wrong_argument_types_are_rejected(
+    db: Session, account: Account, field: str, value: Any, message: str
+) -> None:
+    fields: dict[str, Any] = {
+        "kind": "earn",
+        "points": 100,
+        "occurred_at": datetime(2026, 11, 1, tzinfo=UTC),
+        "source": "manual",
+        field: value,
+    }
+
+    with pytest.raises(LedgerRuleError, match=message):
+        record_event(db, account, **fields)
+
+    db.flush()
+    assert event_count(db) == 0
