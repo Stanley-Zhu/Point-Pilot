@@ -1,5 +1,6 @@
 """The /api/v1/accounts routes, called over HTTP through TestClient."""
 
+from datetime import date, timedelta
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -8,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.models import Account
 
 HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
+TODAY = date.today().isoformat()
 
 
 def create_program(client: TestClient, **overrides: object) -> int:
@@ -34,7 +36,9 @@ def close(db: Session, account_id: int) -> None:
 def test_create_returns_an_active_account_with_its_id(client: TestClient) -> None:
     program_id = create_program(client)
 
-    account = create(client, program_id, member_ref="1234", expires_at="2027-06-30")
+    account = create(
+        client, program_id, member_ref="1234", expires_at="2027-06-30", opened_on="2024-03-15"
+    )
 
     assert account == {
         "id": account["id"],
@@ -42,6 +46,7 @@ def test_create_returns_an_active_account_with_its_id(client: TestClient) -> Non
         "member_ref": "1234",
         "status": "active",
         "expires_at": "2027-06-30",
+        "opened_on": "2024-03-15",
     }
 
 
@@ -84,6 +89,44 @@ def test_member_ref_longer_than_4_is_rejected_before_the_database(client: TestCl
     assert response.status_code == 422
     # Pydantic's error shape, a list of field errors, not the route's string detail.
     assert response.json()["detail"][0]["loc"] == ["body", "member_ref"]
+
+
+def test_opened_on_defaults_to_today(client: TestClient) -> None:
+    account = create(client, create_program(client))
+
+    assert account["opened_on"] == TODAY
+
+
+def test_opened_on_can_be_backfilled(client: TestClient) -> None:
+    account = create(client, create_program(client), opened_on="1970-01-01")
+
+    assert account["opened_on"] == "1970-01-01"
+
+
+def test_opened_on_today_is_accepted(client: TestClient) -> None:
+    account = create(client, create_program(client), opened_on=TODAY)
+
+    assert account["opened_on"] == TODAY
+
+
+def test_opened_on_in_the_future_is_unprocessable(client: TestClient) -> None:
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+
+    response = client.post(
+        "/api/v1/accounts", json={"program_id": create_program(client), "opened_on": tomorrow}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "opened_on"]
+
+
+def test_opened_on_before_1970_is_unprocessable(client: TestClient) -> None:
+    response = client.post(
+        "/api/v1/accounts", json={"program_id": create_program(client), "opened_on": "1969-12-31"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "opened_on"]
 
 
 def test_status_in_the_body_is_ignored(client: TestClient) -> None:
@@ -130,7 +173,7 @@ def test_rejoined_account_starts_at_zero_while_the_closed_one_keeps_its_points(
     client: TestClient, db: Session
 ) -> None:
     program_id = create_program(client)
-    old = create(client, program_id)
+    old = create(client, program_id, opened_on="2024-03-15")
     earned = client.post(
         f"/api/v1/accounts/{old['id']}/events",
         json={"kind": "earn", "points": 12_000, "occurred_at": "2026-11-01T00:00:00Z"},
@@ -167,7 +210,7 @@ def test_list_returns_every_account_by_id_with_its_full_shape(
 ) -> None:
     program_id = create_program(client)
     other_program_id = create_program(client, name="Marriott Bonvoy")
-    first = create(client, program_id, expires_at="2027-06-30")
+    first = create(client, program_id, expires_at="2027-06-30", opened_on="2024-03-15")
     second = create(client, other_program_id)
     # An UPDATE writes a new row version at the end of the table, so without ORDER BY
     # Postgres would now return the first account last.
@@ -186,6 +229,7 @@ def test_list_returns_every_account_by_id_with_its_full_shape(
             "member_ref": "1234",
             "status": "active",
             "expires_at": "2027-06-30",
+            "opened_on": "2024-03-15",
         },
         {
             "id": second["id"],
@@ -193,6 +237,7 @@ def test_list_returns_every_account_by_id_with_its_full_shape(
             "member_ref": None,
             "status": "active",
             "expires_at": None,
+            "opened_on": TODAY,
         },
     ]
 
@@ -210,7 +255,9 @@ def test_list_includes_closed_accounts_with_their_status(
 
 def test_get_returns_the_account_with_its_full_shape(client: TestClient) -> None:
     program_id = create_program(client)
-    account = create(client, program_id, member_ref="1234", expires_at="2027-06-30")
+    account = create(
+        client, program_id, member_ref="1234", expires_at="2027-06-30", opened_on="2024-03-15"
+    )
 
     response = client.get(f"/api/v1/accounts/{account['id']}")
 
@@ -221,6 +268,7 @@ def test_get_returns_the_account_with_its_full_shape(client: TestClient) -> None
         "member_ref": "1234",
         "status": "active",
         "expires_at": "2027-06-30",
+        "opened_on": "2024-03-15",
     }
 
 

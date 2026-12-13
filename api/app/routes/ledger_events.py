@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.db import DbSession
+from app.ledger import LedgerRuleError, validate_occurred_at
 from app.models import Account, LedgerEvent
 from app.schemas.ledger_event import LedgerEventCreate, LedgerEventRead
 
@@ -44,19 +45,19 @@ def create_event(account_id: AccountId, body: LedgerEventCreate, db: DbSession) 
 
     Closed accounts accept events too, so a late expiry or correction can still be recorded.
     """
+    # Loaded, not left to the foreign key, since the date check needs the account's opened_on.
+    # Accounts are never deleted (no grant), so it can't vanish before the insert.
+    account = db.get(Account, account_id)
+    if account is None:
+        raise account_not_found(account_id)
+    try:
+        validate_occurred_at(account, body.occurred_at)
+    except LedgerRuleError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
     event = LedgerEvent(account_id=account_id, source="manual", **body.model_dump())
     db.add(event)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        # The foreign key decides whether the account exists. 404: the bad id is in the URL.
-        orig = exc.orig
-        if isinstance(orig, errors.ForeignKeyViolation) and (
-            orig.diag.constraint_name == "fk_ledger_events_account_id_accounts"
-        ):
-            raise account_not_found(account_id) from exc
-        raise
+    db.commit()
     return LedgerEventRead.model_validate(event)
 
 

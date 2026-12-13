@@ -1,0 +1,32 @@
+"""Ledger rules every writer shares: the API routes now, and later CSV import and the email worker.
+
+Plain Python, not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipped row).
+"""
+
+from datetime import UTC, datetime, time, timedelta
+
+from app.models import Account
+
+# A day of slack for clock skew and time zones; the ledger records what has already happened.
+FUTURE_SLACK = timedelta(days=1)
+
+
+class LedgerRuleError(ValueError):
+    """An event breaks a ledger rule. The message names the field and is safe to show the user."""
+
+
+def latest_occurred_at() -> datetime:
+    return datetime.now(UTC) + FUTURE_SLACK
+
+
+def validate_occurred_at(account: Account, occurred_at: datetime) -> None:
+    """occurred_at must fall between the account's opened_on and now + 1 day."""
+    # opened_on is a date with no time zone, so it counts from the start of that day in UTC.
+    opened = datetime.combine(account.opened_on, time.min, tzinfo=UTC)
+    if occurred_at < opened:
+        raise LedgerRuleError(
+            f"occurred_at must not be before account {account.id}'s opened_on, "
+            f"{account.opened_on.isoformat()}."
+        )
+    if occurred_at > latest_occurred_at():
+        raise LedgerRuleError("occurred_at must not be more than a day in the future.")

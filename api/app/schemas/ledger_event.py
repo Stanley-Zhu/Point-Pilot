@@ -1,10 +1,12 @@
 """Ledger event request and response shapes."""
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.ledger import latest_occurred_at
 
 # Mirrors ck_ledger_events_kind.
 LedgerEventKind = Literal[
@@ -21,11 +23,9 @@ LedgerEventSource = Literal["manual", "csv", "email", "reconciliation"]
 # Symmetric, so negating any accepted value (a reversal) stays in range.
 MAX_POINTS = 10**12
 
-# Before any loyalty program existed, so older is a typo; also keeps far years Postgres stores
-# but psycopg can't read back (such as year 10000 UTC) out of the table.
+# Also the floor for opened_on, which the route checks later. Kept here so far years Postgres
+# stores but psycopg can't read back (such as year 1 BC or 10000 UTC) never reach the database.
 EARLIEST_OCCURRED_AT = datetime(1970, 1, 1, tzinfo=UTC)
-# A day of slack for clock skew and time zones; the ledger records what has already happened.
-FUTURE_SLACK = timedelta(days=1)
 
 
 class LedgerEventCreate(BaseModel):
@@ -42,7 +42,7 @@ class LedgerEventCreate(BaseModel):
         # Compared as aware datetimes, not converted: astimezone(UTC) overflows near year 1 or 9999.
         if value < EARLIEST_OCCURRED_AT:
             raise ValueError("occurred_at must not be before 1970-01-01T00:00:00Z.")
-        if value > datetime.now(UTC) + FUTURE_SLACK:
+        if value > latest_occurred_at():
             raise ValueError("occurred_at must not be more than a day in the future.")
         return value
 

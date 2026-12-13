@@ -44,3 +44,10 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   uses `status <> 'closed'`, not `= 'active'`). Why: grey-area statuses such as a future
   `suspended` should also block opening a new account; only closing an account frees the
   program.
+- 2026-12-13: Accounts carry `opened_on`, the date opened at the program; existing accounts were
+  backfilled with 2026-12-13. Why: event dates are bounded by when the account existed; backfill
+  dates must be possible, which a "created in Point Pilot" timestamp would block.
+- 2026-12-13: An event's `occurred_at` must fall between its account's `opened_on` and now + 1
+  day, checked in the API (a shared function), not by a database trigger. Why: it's input
+  validation with no race to guard against, a 422 naming the field is clearer, and every writer
+  (routes, CSV import, email worker) is Python that can call the same check.

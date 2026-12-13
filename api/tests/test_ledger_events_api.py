@@ -11,13 +11,19 @@ from sqlalchemy.orm import Session
 from app.models import Account, LedgerEvent
 
 HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
+OPENED_ON = "2020-01-01"
 OCCURRED_AT = "2026-11-01T09:30:00Z"
 
 
-def create_account(client: TestClient, **program_overrides: object) -> int:
+def create_account(
+    client: TestClient, opened_on: str = OPENED_ON, **program_overrides: object
+) -> int:
     program = client.post("/api/v1/programs", json={**HYATT, **program_overrides})
     assert program.status_code == 201, program.text
-    account = client.post("/api/v1/accounts", json={"program_id": program.json()["id"]})
+    # Opened well before OCCURRED_AT by default, so only the opened_on tests run into it.
+    account = client.post(
+        "/api/v1/accounts", json={"program_id": program.json()["id"], "opened_on": opened_on}
+    )
     assert account.status_code == 201, account.text
     return account.json()["id"]
 
@@ -176,7 +182,9 @@ def test_occurred_at_just_past_a_day_ahead_is_unprocessable(client: TestClient) 
 
 
 def test_occurred_at_at_the_earliest_bound_is_accepted(client: TestClient) -> None:
-    event = create_event(client, create_account(client), occurred_at="1970-01-01T00:00:00Z")
+    account_id = create_account(client, opened_on="1970-01-01")
+
+    event = create_event(client, account_id, occurred_at="1970-01-01T00:00:00Z")
 
     assert event["occurred_at"] == "1970-01-01T00:00:00Z"
 
@@ -196,6 +204,48 @@ def test_occurred_at_without_a_time_zone_is_unprocessable(client: TestClient) ->
 
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["body", "occurred_at"]
+
+
+def test_occurred_at_before_the_accounts_opened_on_is_unprocessable(client: TestClient) -> None:
+    account_id = create_account(client, opened_on="2026-06-01")
+    body = {"kind": "earn", "points": 100, "occurred_at": "2026-05-31T23:59:59Z"}
+
+    response = client.post(events_url(account_id), json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        f"occurred_at must not be before account {account_id}'s opened_on, 2026-06-01."
+    )
+
+
+def test_occurred_at_at_the_start_of_opened_on_in_utc_is_accepted(client: TestClient) -> None:
+    account_id = create_account(client, opened_on="2026-06-01")
+
+    event = create_event(client, account_id, occurred_at="2026-06-01T00:00:00Z")
+
+    assert event["occurred_at"] == "2026-06-01T00:00:00Z"
+
+
+def test_opened_on_counts_from_midnight_utc_not_local_time(client: TestClient) -> None:
+    account_id = create_account(client, opened_on="2026-06-01")
+    # The opened_on day locally, but 2026-05-31T23:30Z.
+    body = {"kind": "earn", "points": 100, "occurred_at": "2026-06-01T00:30:00+01:00"}
+
+    response = client.post(events_url(account_id), json=body)
+
+    assert response.status_code == 422
+
+
+def test_rejected_occurred_at_saves_nothing(client: TestClient) -> None:
+    account_id = create_account(client, opened_on="2026-06-01")
+    client.post(
+        events_url(account_id),
+        json={"kind": "earn", "points": 100, "occurred_at": "2026-05-01T00:00:00Z"},
+    )
+
+    response = client.get(events_url(account_id))
+
+    assert response.json() == []
 
 
 def test_source_and_external_ref_in_the_body_are_ignored(client: TestClient) -> None:
