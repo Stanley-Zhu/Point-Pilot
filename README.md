@@ -113,7 +113,7 @@ Every path is under `/api/v1`, including `/health` and the docs; nothing is serv
 | `GET /api/v1/programs` | List the program catalog |
 | `POST /api/v1/programs` | Add a program (409 if the name already exists) |
 | `DELETE /api/v1/programs/{id}` | Delete a program that has no accounts |
-| `POST /api/v1/accounts` | Add a loyalty account to a program (409 if the program already has an active account; closed ones don't count) |
+| `POST /api/v1/accounts` | Add a loyalty account to a program (409 if the program already has an account that isn't closed; only closed ones don't count) |
 | `GET /api/v1/accounts` | List every account, closed ones included, ordered by id |
 | `GET /api/v1/accounts/{id}` | One account's details (404 if it does not exist) |
 | `GET /api/v1/balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |
