@@ -1,8 +1,7 @@
 """The /accounts routes, called over HTTP through TestClient."""
 
-from typing import Any
-
 from datetime import UTC, datetime
+from typing import Any
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
