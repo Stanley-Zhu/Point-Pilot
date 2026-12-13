@@ -8,11 +8,24 @@ not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipp
 
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Literal, get_args
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Account, LedgerEvent
+
+# Mirrors ck_ledger_events_kind.
+LedgerEventKind = Literal[
+    "earn", "burn", "transfer_in", "transfer_out", "expire", "adjust", "reversal"
+]
+# Mirrors ck_ledger_events_source.
+LedgerEventSource = Literal["manual", "csv", "email", "reconciliation"]
+
+TRANSFER_KINDS = ("transfer_in", "transfer_out")
+# Mirrors ck_ledger_events_sign_matches_kind.
+POSITIVE_KINDS = ("earn", "transfer_in")
+NEGATIVE_KINDS = ("burn", "transfer_out", "expire")
 
 # Far below BIGINT, so the account_balances SUM can't overflow, and below 2**53, so JS numbers stay exact.
 # Symmetric, so negating any accepted value (a reversal) stays in range.
@@ -60,23 +73,24 @@ def record_event(
     db: Session,
     account: Account,
     *,
-    kind: str,
+    kind: LedgerEventKind,
     points: int,
     occurred_at: datetime,
-    source: str,
+    source: LedgerEventSource,
     note: str | None = None,
     external_ref: str | None = None,
     transfer_group_id: uuid.UUID | None = None,
     reverses_event_id: int | None = None,
     snapshot_id: int | None = None,
 ) -> LedgerEvent:
-    """Check the ledger rules, then add one event to the session. The caller commits.
+    """Check every ledger rule, then add one event to the session. The caller commits.
 
-    The database still enforces the CHECKs (kind, source, sign) and keys; this adds the rules
-    it can't express.
+    A broken rule raises LedgerRuleError before anything is added, so a writer that commits
+    many events at once learns which one is bad. The database CHECKs stay as a backstop.
     """
-    if abs(points) > MAX_POINTS:
-        raise LedgerRuleError(f"points must be between -{MAX_POINTS} and {MAX_POINTS}.")
+    _check_kind_and_source(kind, source)
+    _check_points(kind, points)
+    _check_links(kind, transfer_group_id, reverses_event_id)
     validate_occurred_at(account, occurred_at)
     event = LedgerEvent(
         account_id=account.id,
@@ -92,6 +106,41 @@ def record_event(
     )
     db.add(event)
     return event
+
+
+def _check_kind_and_source(kind: str, source: str) -> None:
+    # Typed as Literals, but callers may pass unchecked strings (a CSV column, say).
+    if kind not in get_args(LedgerEventKind):
+        raise LedgerRuleError(f"kind {kind!r} is not a known kind.")
+    if source not in get_args(LedgerEventSource):
+        raise LedgerRuleError(f"source {source!r} is not a known source.")
+
+
+def _check_points(kind: str, points: int) -> None:
+    if kind in POSITIVE_KINDS and points <= 0:
+        raise LedgerRuleError(f"points must be positive for {kind} events.")
+    if kind in NEGATIVE_KINDS and points >= 0:
+        raise LedgerRuleError(f"points must be negative for {kind} events.")
+    if points == 0:
+        raise LedgerRuleError(f"points must not be 0 for {kind} events.")
+    if abs(points) > MAX_POINTS:
+        raise LedgerRuleError(f"points must be between -{MAX_POINTS} and {MAX_POINTS}.")
+
+
+def _check_links(
+    kind: str, transfer_group_id: uuid.UUID | None, reverses_event_id: int | None
+) -> None:
+    # Mirrors ck_ledger_events_transfer_has_group, and also keeps other kinds (a reversal,
+    # say) out of a transfer's group, which undo treats as one operation.
+    if (kind in TRANSFER_KINDS) != (transfer_group_id is not None):
+        raise LedgerRuleError(
+            "transfer_group_id must be set on transfer_in and transfer_out events, and only on them."
+        )
+    # Mirrors ck_ledger_events_reversal_has_target.
+    if (kind == "reversal") != (reverses_event_id is not None):
+        raise LedgerRuleError(
+            "reverses_event_id must be set on reversal events, and only on them."
+        )
 
 
 def operation_of(db: Session, event: LedgerEvent) -> list[LedgerEvent]:

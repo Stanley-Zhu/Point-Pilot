@@ -152,8 +152,17 @@ def test_points_with_the_wrong_sign_for_the_kind_are_unprocessable(
     response = client.post(events_url(create_account(client)), json=body)
 
     assert response.status_code == 422
-    # Pydantic's error shape from the schema check, not a database error.
-    assert "points must" in response.json()["detail"][0]["msg"]
+    # record_event's message, not a database error.
+    assert response.json()["detail"].startswith("points must")
+
+
+def test_wrong_sign_names_the_field_and_kind(client: TestClient) -> None:
+    body = {"kind": "burn", "points": 100, "occurred_at": OCCURRED_AT}
+
+    response = client.post(events_url(create_account(client)), json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == "points must be negative for burn events."
 
 
 @pytest.mark.parametrize("kind", ["reversal", "transfer_in", "transfer_out", "bogus"])

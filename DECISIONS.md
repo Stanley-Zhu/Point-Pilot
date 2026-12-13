@@ -65,3 +65,8 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   the ledger rules and never commits. Why: one place to enforce the rules, so no writer (routes,
   transfers, CSV import, email worker) can skip one; callers commit so multi-event operations
   are atomic.
+- 2026-12-13: `record_event()` checks every ledger rule (kind, source, sign, transfer group,
+  reversal target, points cap, dates) and raises `LedgerRuleError`; the database CHECKs stay as
+  a backstop. Why: writers that add many events and commit once (CSV import, email worker) get
+  a per-event error instead of an unattributable failure at commit, and the rules live in one
+  place.

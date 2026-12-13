@@ -1,6 +1,8 @@
 """app.ledger's write path, record_event and reverse_operation, called directly."""
 
+import uuid
 from datetime import UTC, date, datetime
+from typing import Any
 
 import pytest
 from sqlalchemy import func, select
@@ -30,15 +32,38 @@ def record(
     db: Session,
     account: Account,
     *,
-    kind: str = "earn",
+    # Any, so tests can pass kinds and sources the Literal types would refuse.
+    kind: Any = "earn",
     points: int = 100,
     occurred_at: datetime = datetime(2026, 11, 1, tzinfo=UTC),
+    source: Any = "manual",
     note: str | None = None,
+    transfer_group_id: uuid.UUID | None = None,
+    reverses_event_id: int | None = None,
 ) -> LedgerEvent:
     """A valid manual earn; tests override only the fields they are checking."""
     return record_event(
-        db, account, kind=kind, points=points, occurred_at=occurred_at, source="manual", note=note
+        db,
+        account,
+        kind=kind,
+        points=points,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        transfer_group_id=transfer_group_id,
+        reverses_event_id=reverses_event_id,
     )
+
+
+def assert_rejected(db: Session, account: Account, match: str, **fields: Any) -> None:
+    """record_event raises LedgerRuleError and adds nothing to the session."""
+    before = event_count(db)
+
+    with pytest.raises(LedgerRuleError, match=match):
+        record(db, account, **fields)
+
+    db.flush()
+    assert event_count(db) == before
 
 
 def test_record_event_adds_the_event_to_the_session(db: Session, account: Account) -> None:
@@ -60,25 +85,14 @@ def test_record_event_does_not_commit(db: Session, account: Account) -> None:
 
 
 def test_record_event_rejects_occurred_at_before_opened_on(db: Session, account: Account) -> None:
-    with pytest.raises(LedgerRuleError, match="opened_on"):
-        record(db, account, occurred_at=datetime(2019, 12, 1, tzinfo=UTC))
+    assert_rejected(db, account, "opened_on", occurred_at=datetime(2019, 12, 1, tzinfo=UTC))
 
 
 @pytest.mark.parametrize("points", [10**12 + 1, -(10**12) - 1])
 def test_record_event_rejects_points_past_the_cap(
     db: Session, account: Account, points: int
 ) -> None:
-    with pytest.raises(LedgerRuleError, match="points"):
-        record(db, account, kind="adjust", points=points)
-
-
-def test_rejected_event_is_not_added(db: Session, account: Account) -> None:
-    with pytest.raises(LedgerRuleError):
-        record(db, account, occurred_at=datetime(2019, 12, 1, tzinfo=UTC))
-
-    db.flush()
-
-    assert event_count(db) == 0
+    assert_rejected(db, account, "points must be between", kind="adjust", points=points)
 
 
 def test_reversal_before_the_accounts_first_instant_is_dated_at_that_instant(
@@ -106,3 +120,106 @@ def test_reversal_after_the_accounts_first_instant_is_dated_now(
     [reversal] = reverse_operation(db, original, now=now)
 
     assert reversal.occurred_at == now
+
+
+@pytest.mark.parametrize(
+    ("kind", "points", "linked"),
+    [
+        ("earn", 100, None),
+        ("burn", -100, None),
+        ("expire", -100, None),
+        ("adjust", 100, None),
+        ("adjust", -100, None),
+        ("transfer_in", 100, "group"),
+        ("transfer_out", -100, "group"),
+        ("reversal", -100, "target"),
+        ("reversal", 100, "target"),
+    ],
+)
+def test_record_event_accepts_every_kind_with_its_rules_met(
+    db: Session, account: Account, kind: str, points: int, linked: str | None
+) -> None:
+    target = record(db, account)
+    db.flush()
+    links: dict[str, Any] = {}
+    if linked == "group":
+        links["transfer_group_id"] = uuid.uuid4()
+    if linked == "target":
+        links["reverses_event_id"] = target.id
+
+    record(db, account, kind=kind, points=points, **links)
+
+    # The flush runs the database CHECKs too, so they agree with record_event.
+    db.flush()
+    assert event_count(db) == 2
+
+
+def test_unknown_kind_is_rejected(db: Session, account: Account) -> None:
+    assert_rejected(db, account, "kind 'bonus' is not a known kind", kind="bonus")
+
+
+def test_unknown_source_is_rejected(db: Session, account: Account) -> None:
+    assert_rejected(db, account, "source 'fax' is not a known source", source="fax")
+
+
+@pytest.mark.parametrize(
+    ("kind", "points", "message"),
+    [
+        ("earn", -100, "points must be positive for earn events"),
+        ("transfer_in", -100, "points must be positive for transfer_in events"),
+        ("burn", 100, "points must be negative for burn events"),
+        ("expire", 100, "points must be negative for expire events"),
+        ("transfer_out", 100, "points must be negative for transfer_out events"),
+        ("earn", 0, "points must be positive for earn events"),
+        ("adjust", 0, "points must not be 0 for adjust events"),
+        ("reversal", 0, "points must not be 0 for reversal events"),
+    ],
+)
+def test_points_with_the_wrong_sign_for_the_kind_are_rejected(
+    db: Session, account: Account, kind: str, points: int, message: str
+) -> None:
+    # Links set as each kind needs, so only the sign is wrong.
+    links: dict[str, Any] = {}
+    if kind in ("transfer_in", "transfer_out"):
+        links["transfer_group_id"] = uuid.uuid4()
+    if kind == "reversal":
+        links["reverses_event_id"] = 1
+
+    assert_rejected(db, account, message, kind=kind, points=points, **links)
+
+
+@pytest.mark.parametrize(("kind", "points"), [("transfer_in", 100), ("transfer_out", -100)])
+def test_transfer_without_a_group_is_rejected(
+    db: Session, account: Account, kind: str, points: int
+) -> None:
+    assert_rejected(db, account, "transfer_group_id must be set", kind=kind, points=points)
+
+
+@pytest.mark.parametrize(
+    ("kind", "points", "links"),
+    [
+        ("earn", 100, {}),
+        # A reversal in a transfer's group would join that transfer's undo operation.
+        ("reversal", -100, {"reverses_event_id": 1}),
+    ],
+)
+def test_transfer_group_on_another_kind_is_rejected(
+    db: Session, account: Account, kind: str, points: int, links: dict[str, Any]
+) -> None:
+    assert_rejected(
+        db,
+        account,
+        "transfer_group_id must be set",
+        kind=kind,
+        points=points,
+        transfer_group_id=uuid.uuid4(),
+        **links,
+    )
+
+
+def test_reversal_without_a_target_is_rejected(db: Session, account: Account) -> None:
+    assert_rejected(db, account, "reverses_event_id must be set", kind="reversal", points=-100)
+
+
+def test_target_on_a_non_reversal_is_rejected(db: Session, account: Account) -> None:
+    assert_rejected(db, account, "reverses_event_id must be set", reverses_event_id=1)
