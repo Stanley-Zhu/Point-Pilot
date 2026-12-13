@@ -53,5 +53,14 @@ def create_account(body: AccountCreate, db: DbSession) -> AccountRead:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT, f"Program {body.program_id} not found."
             ) from exc
+        # The partial unique index decides, rather than checking first: two requests at once
+        # would both pass a check, but only one insert wins. Closed accounts don't count.
+        if isinstance(orig, errors.UniqueViolation) and (
+            orig.diag.constraint_name == "uq_accounts_program_id_active"
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Program {body.program_id} already has an active account.",
+            ) from exc
         raise
     return AccountRead.model_validate(account)

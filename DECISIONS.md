@@ -32,3 +32,7 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
 - 2026-12-12: Back and Forward also move focus to the page's `<h1>`, even though
   ScrollRestoration returns the viewport to the saved position. Why: every navigation is
   announced the same way, so screen-reader users always hear which page they are on.
+- 2026-12-12: At most one active account per program; closed accounts don't count. Rejoining
+  a program opens a new account that starts at 0, rather than reopening the closed one, whose
+  history stays with it. Why: a rejoined membership is a fresh account at the program, and the
+  closed account's ledger stays intact.

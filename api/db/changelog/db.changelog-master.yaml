@@ -10,3 +10,5 @@ databaseChangeLog:
       file: changes/002-account-balances-view.sql
   - include:
       file: changes/003-admin-can-delete-programs.sql
+  - include:
+      file: changes/004-one-active-account-per-program.sql

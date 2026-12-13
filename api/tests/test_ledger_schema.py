@@ -72,6 +72,30 @@ def test_member_ref_keeps_only_last_4(db: Session, account: Account) -> None:
     assert_rejected(db, full_number, "ck_accounts_member_ref_last_4")
 
 
+def test_second_active_account_in_a_program_is_rejected(db: Session, account: Account) -> None:
+    second = Account(program_id=account.program_id)
+    assert_rejected(db, second, "uq_accounts_program_id_active")
+
+
+def test_closed_account_cannot_be_reactivated_beside_an_active_one(
+    db: Session, account: Account
+) -> None:
+    account.status = "closed"
+    db.flush()
+    db.add(Account(program_id=account.program_id))
+    db.flush()
+
+    # Rejoining means a new account, so the old one can't come back while the new one is active.
+    account.status = "active"
+    with pytest.raises(IntegrityError) as exc_info:
+        with db.begin_nested():
+            db.flush()
+
+    orig = exc_info.value.orig
+    assert isinstance(orig, errors.UniqueViolation)
+    assert orig.diag.constraint_name == "uq_accounts_program_id_active"
+
+
 def test_snapshot_points_cannot_be_negative(db: Session, account: Account) -> None:
     snapshot = BalanceSnapshot(
         account_id=account.id, points=-1, balance_as_of=datetime.now(UTC), source="manual"
@@ -218,7 +242,10 @@ def test_reversal_cancels_its_event(db: Session, account: Account) -> None:
 
 
 def test_transfer_moves_points_between_accounts(db: Session, account: Account) -> None:
-    other = Account(program_id=account.program_id, member_ref="5678")
+    hyatt = Program(name="World of Hyatt", kind="hotel", currency_name="points")
+    db.add(hyatt)
+    db.flush()
+    other = Account(program_id=hyatt.id, member_ref="5678")
     db.add(other)
     db.flush()
     group = uuid.uuid4()
