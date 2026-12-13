@@ -1,6 +1,6 @@
 """The /api/v1/accounts routes, called over HTTP through TestClient."""
 
-from datetime import date, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.models import Account
 
 HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
-TODAY = date.today().isoformat()
+TODAY = datetime.now(UTC).date().isoformat()
 
 
 def create_program(client: TestClient, **overrides: object) -> int:
@@ -109,11 +109,20 @@ def test_opened_on_today_is_accepted(client: TestClient) -> None:
     assert account["opened_on"] == TODAY
 
 
-def test_opened_on_in_the_future_is_unprocessable(client: TestClient) -> None:
-    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+def test_opened_on_tomorrow_in_utc_is_accepted(client: TestClient) -> None:
+    # Already today east of UTC, so the same day of slack as occurred_at.
+    tomorrow = (datetime.now(UTC) + timedelta(days=1)).date().isoformat()
+
+    account = create(client, create_program(client), opened_on=tomorrow)
+
+    assert account["opened_on"] == tomorrow
+
+
+def test_opened_on_past_tomorrow_in_utc_is_unprocessable(client: TestClient) -> None:
+    too_late = (datetime.now(UTC) + timedelta(days=2)).date().isoformat()
 
     response = client.post(
-        "/api/v1/accounts", json={"program_id": create_program(client), "opened_on": tomorrow}
+        "/api/v1/accounts", json={"program_id": create_program(client), "opened_on": too_late}
     )
 
     assert response.status_code == 422

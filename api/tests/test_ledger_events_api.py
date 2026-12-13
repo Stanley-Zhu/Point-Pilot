@@ -208,7 +208,7 @@ def test_occurred_at_without_a_time_zone_is_unprocessable(client: TestClient) ->
 
 def test_occurred_at_before_the_accounts_opened_on_is_unprocessable(client: TestClient) -> None:
     account_id = create_account(client, opened_on="2026-06-01")
-    body = {"kind": "earn", "points": 100, "occurred_at": "2026-05-31T23:59:59Z"}
+    body = {"kind": "earn", "points": 100, "occurred_at": "2026-05-31T09:59:59Z"}
 
     response = client.post(events_url(account_id), json=body)
 
@@ -226,10 +226,19 @@ def test_occurred_at_at_the_start_of_opened_on_in_utc_is_accepted(client: TestCl
     assert event["occurred_at"] == "2026-06-01T00:00:00Z"
 
 
-def test_opened_on_counts_from_midnight_utc_not_local_time(client: TestClient) -> None:
+def test_opened_on_starts_at_midnight_in_utc_plus_14(client: TestClient) -> None:
     account_id = create_account(client, opened_on="2026-06-01")
-    # The opened_on day locally, but 2026-05-31T23:30Z.
-    body = {"kind": "earn", "points": 100, "occurred_at": "2026-06-01T00:30:00+01:00"}
+
+    # The first instant of 2026-06-01 anywhere: 2026-05-31T10:00Z.
+    event = create_event(client, account_id, occurred_at="2026-06-01T00:00:00+14:00")
+
+    assert event["occurred_at"] == "2026-05-31T10:00:00Z"
+
+
+def test_occurred_at_before_midnight_in_utc_plus_14_is_unprocessable(client: TestClient) -> None:
+    account_id = create_account(client, opened_on="2026-06-01")
+    # Still 2026-05-31 even in the earliest time zone.
+    body = {"kind": "earn", "points": 100, "occurred_at": "2026-05-31T23:59:59+14:00"}
 
     response = client.post(events_url(account_id), json=body)
 
