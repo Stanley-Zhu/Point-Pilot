@@ -1,12 +1,11 @@
 """The /api/v1/accounts routes, called over HTTP through TestClient."""
 
-from datetime import UTC, datetime
 from typing import Any
 
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models import Account, LedgerEvent
+from app.models import Account
 
 HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
 
@@ -132,16 +131,11 @@ def test_rejoined_account_starts_at_zero_while_the_closed_one_keeps_its_points(
 ) -> None:
     program_id = create_program(client)
     old = create(client, program_id)
-    # No POST /api/v1/events yet, so write the ledger event through the session directly.
-    db.add(
-        LedgerEvent(
-            account_id=old["id"],
-            kind="earn",
-            points=12_000,
-            occurred_at=datetime.now(UTC),
-            source="manual",
-        )
+    earned = client.post(
+        f"/api/v1/accounts/{old['id']}/events",
+        json={"kind": "earn", "points": 12_000, "occurred_at": "2026-11-01T00:00:00Z"},
     )
+    assert earned.status_code == 201, earned.text
     close(db, old["id"])
     rejoined = create(client, program_id)
 

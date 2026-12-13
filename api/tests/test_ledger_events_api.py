@@ -1,0 +1,372 @@
+"""The /api/v1/accounts/{account_id}/events routes, called over HTTP through TestClient."""
+
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.models import Account, LedgerEvent
+
+HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
+OCCURRED_AT = "2026-11-01T09:30:00Z"
+
+
+def create_account(client: TestClient, **program_overrides: object) -> int:
+    program = client.post("/api/v1/programs", json={**HYATT, **program_overrides})
+    assert program.status_code == 201, program.text
+    account = client.post("/api/v1/accounts", json={"program_id": program.json()["id"]})
+    assert account.status_code == 201, account.text
+    return account.json()["id"]
+
+
+def events_url(account_id: int) -> str:
+    return f"/api/v1/accounts/{account_id}/events"
+
+
+def reversal_url(account_id: int, event_id: int) -> str:
+    return f"{events_url(account_id)}/{event_id}/reversal"
+
+
+def create_event(
+    client: TestClient, account_id: int, kind: str = "earn", points: int = 5_000, **overrides: object
+) -> dict[str, Any]:
+    """POST a valid event; tests override only the fields they are checking."""
+    body = {"kind": kind, "points": points, "occurred_at": OCCURRED_AT, **overrides}
+    response = client.post(events_url(account_id), json=body)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def reverse(client: TestClient, account_id: int, event_id: int) -> dict[str, Any]:
+    response = client.post(reversal_url(account_id, event_id))
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def points_of(client: TestClient, account_id: int) -> int:
+    balances = client.get("/api/v1/balances").json()["accounts"]
+    return next(a["points"] for a in balances if a["account_id"] == account_id)
+
+
+def test_create_returns_a_manual_event_with_every_column(client: TestClient) -> None:
+    account_id = create_account(client)
+
+    event = create_event(client, account_id, "earn", 5_000, note="Welcome bonus")
+
+    assert event == {
+        "id": event["id"],
+        "account_id": account_id,
+        "kind": "earn",
+        "points": 5_000,
+        "occurred_at": "2026-11-01T09:30:00Z",
+        "recorded_at": event["recorded_at"],
+        "source": "manual",
+        "external_ref": None,
+        "note": "Welcome bonus",
+        "transfer_group_id": None,
+        "reverses_event_id": None,
+        "snapshot_id": None,
+    }
+
+
+def test_note_defaults_to_null(client: TestClient) -> None:
+    event = create_event(client, create_account(client))
+
+    assert event["note"] is None
+
+
+def test_create_saves_the_row(client: TestClient, db: Session) -> None:
+    event = create_event(client, create_account(client), "burn", -1_200)
+
+    saved = db.get(LedgerEvent, event["id"])
+
+    assert saved is not None
+    assert (saved.kind, saved.points, saved.source) == ("burn", -1_200, "manual")
+
+
+@pytest.mark.parametrize(
+    ("kind", "points"),
+    [("earn", 100), ("burn", -100), ("expire", -100), ("adjust", 100), ("adjust", -100)],
+)
+def test_each_manual_kind_is_accepted_with_a_matching_sign(
+    client: TestClient, kind: str, points: int
+) -> None:
+    event = create_event(client, create_account(client), kind, points)
+
+    assert (event["kind"], event["points"]) == (kind, points)
+
+
+@pytest.mark.parametrize(
+    ("kind", "points"),
+    [("earn", -100), ("earn", 0), ("burn", 100), ("burn", 0), ("expire", 100), ("adjust", 0)],
+)
+def test_points_with_the_wrong_sign_for_the_kind_are_unprocessable(
+    client: TestClient, kind: str, points: int
+) -> None:
+    body = {"kind": kind, "points": points, "occurred_at": OCCURRED_AT}
+
+    response = client.post(events_url(create_account(client)), json=body)
+
+    assert response.status_code == 422
+    # Pydantic's error shape from the schema check, not a database error.
+    assert "points must" in response.json()["detail"][0]["msg"]
+
+
+@pytest.mark.parametrize("kind", ["reversal", "transfer_in", "transfer_out", "bogus"])
+def test_kinds_other_than_the_manual_four_are_unprocessable(client: TestClient, kind: str) -> None:
+    body = {"kind": kind, "points": 100, "occurred_at": OCCURRED_AT}
+
+    response = client.post(events_url(create_account(client)), json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "kind"]
+
+
+def test_points_past_bigint_are_rejected_before_the_database(client: TestClient) -> None:
+    body = {"kind": "earn", "points": 2**63, "occurred_at": OCCURRED_AT}
+
+    response = client.post(events_url(create_account(client)), json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "points"]
+
+
+def test_occurred_at_without_a_time_zone_is_unprocessable(client: TestClient) -> None:
+    body = {"kind": "earn", "points": 100, "occurred_at": "2026-11-01T09:30:00"}
+
+    response = client.post(events_url(create_account(client)), json=body)
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "occurred_at"]
+
+
+def test_source_and_external_ref_in_the_body_are_ignored(client: TestClient) -> None:
+    event = create_event(client, create_account(client), source="email", external_ref="msg-1")
+
+    assert (event["source"], event["external_ref"]) == ("manual", None)
+
+
+def test_create_on_unknown_account_is_not_found(client: TestClient) -> None:
+    response = client.post(
+        events_url(999999), json={"kind": "earn", "points": 100, "occurred_at": OCCURRED_AT}
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Account 999999 not found."
+
+
+def test_failed_create_leaves_the_session_usable(client: TestClient) -> None:
+    account_id = create_account(client)
+    client.post(events_url(999999), json={"kind": "earn", "points": 100, "occurred_at": OCCURRED_AT})
+
+    # The route rolled back, so the next request on the same session still works.
+    create_event(client, account_id)
+
+
+def test_create_on_a_closed_account_is_allowed(client: TestClient, db: Session) -> None:
+    account_id = create_account(client)
+    account = db.get(Account, account_id)
+    assert account is not None
+    account.status = "closed"
+    db.flush()
+
+    event = create_event(client, account_id, "expire", -800)
+
+    assert event["account_id"] == account_id
+
+
+def test_recorded_events_are_summed_into_the_balance(client: TestClient) -> None:
+    account_id = create_account(client)
+    create_event(client, account_id, "earn", 5_000)
+    create_event(client, account_id, "burn", -1_200)
+    create_event(client, account_id, "adjust", 50)
+
+    points = points_of(client, account_id)
+
+    assert points == 3_850
+
+
+def test_list_for_an_account_with_no_events_is_empty(client: TestClient) -> None:
+    response = client.get(events_url(create_account(client)))
+
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+def test_list_is_newest_occurred_at_first(client: TestClient) -> None:
+    account_id = create_account(client)
+    older = create_event(client, account_id, occurred_at="2026-10-01T00:00:00Z")
+    newer = create_event(client, account_id, occurred_at="2026-12-01T00:00:00Z")
+    middle = create_event(client, account_id, occurred_at="2026-11-01T00:00:00Z")
+
+    response = client.get(events_url(account_id))
+
+    assert [e["id"] for e in response.json()] == [newer["id"], middle["id"], older["id"]]
+
+
+def test_list_breaks_occurred_at_ties_by_newest_id(client: TestClient) -> None:
+    account_id = create_account(client)
+    first = create_event(client, account_id)
+    second = create_event(client, account_id)
+
+    response = client.get(events_url(account_id))
+
+    assert [e["id"] for e in response.json()] == [second["id"], first["id"]]
+
+
+def test_list_only_returns_that_accounts_events(client: TestClient) -> None:
+    hyatt = create_account(client)
+    marriott = create_account(client, name="Marriott Bonvoy")
+    create_event(client, hyatt)
+    marriott_event = create_event(client, marriott)
+
+    response = client.get(events_url(marriott))
+
+    assert response.json() == [marriott_event]
+
+
+def test_list_for_unknown_account_is_not_found(client: TestClient) -> None:
+    response = client.get(events_url(999999))
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Account 999999 not found."
+
+
+def test_list_account_id_past_bigint_is_rejected_before_the_database(client: TestClient) -> None:
+    response = client.get(events_url(2**63))
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["path", "account_id"]
+
+
+def test_reversal_writes_the_opposite_event_pointing_at_the_original(client: TestClient) -> None:
+    account_id = create_account(client)
+    original = create_event(client, account_id, "earn", 5_000, note="Typo")
+
+    reversal = reverse(client, account_id, original["id"])
+
+    assert reversal == {
+        "id": reversal["id"],
+        "account_id": account_id,
+        "kind": "reversal",
+        "points": -5_000,
+        "occurred_at": reversal["occurred_at"],
+        "recorded_at": reversal["recorded_at"],
+        "source": "manual",
+        "external_ref": None,
+        "note": None,
+        "transfer_group_id": None,
+        "reverses_event_id": original["id"],
+        "snapshot_id": None,
+    }
+
+
+def test_reversal_occurs_now(client: TestClient) -> None:
+    account_id = create_account(client)
+    original = create_event(client, account_id)
+    before = datetime.now(UTC)
+
+    reversal = reverse(client, account_id, original["id"])
+
+    # Database time in the test transaction, which started a little before `before`.
+    occurred_at = datetime.fromisoformat(reversal["occurred_at"])
+    assert abs((occurred_at - before).total_seconds()) < 60
+
+
+def test_reversal_of_a_negative_event_is_positive(client: TestClient) -> None:
+    account_id = create_account(client)
+    original = create_event(client, account_id, "burn", -1_200)
+
+    reversal = reverse(client, account_id, original["id"])
+
+    assert reversal["points"] == 1_200
+
+
+def test_reversal_leaves_the_original_event_unchanged(client: TestClient) -> None:
+    account_id = create_account(client)
+    original = create_event(client, account_id)
+    reverse(client, account_id, original["id"])
+
+    events = client.get(events_url(account_id)).json()
+
+    assert original in events
+
+
+def test_reversal_cancels_the_event_in_the_balance(client: TestClient) -> None:
+    account_id = create_account(client)
+    create_event(client, account_id, "earn", 5_000)
+    mistake = create_event(client, account_id, "burn", -999)
+    reverse(client, account_id, mistake["id"])
+
+    points = points_of(client, account_id)
+
+    assert points == 5_000
+
+
+def test_reversing_the_same_event_twice_is_a_conflict(client: TestClient) -> None:
+    account_id = create_account(client)
+    original = create_event(client, account_id)
+    reverse(client, account_id, original["id"])
+
+    response = client.post(reversal_url(account_id, original["id"]))
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == f"Event {original['id']} has already been reversed."
+
+
+def test_reversal_conflict_leaves_the_session_usable(client: TestClient) -> None:
+    account_id = create_account(client)
+    original = create_event(client, account_id)
+    reverse(client, account_id, original["id"])
+    client.post(reversal_url(account_id, original["id"]))
+
+    # The route rolled back, so the next request on the same session still works.
+    create_event(client, account_id)
+
+
+def test_reversing_a_reversal_is_unprocessable(client: TestClient) -> None:
+    account_id = create_account(client)
+    reversal = reverse(client, account_id, create_event(client, account_id)["id"])
+
+    response = client.post(reversal_url(account_id, reversal["id"]))
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        f"Event {reversal['id']} is a reversal; undoing a reversal is not supported."
+    )
+
+
+def test_reversal_on_unknown_account_is_not_found(client: TestClient) -> None:
+    response = client.post(reversal_url(999999, 1))
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Account 999999 not found."
+
+
+def test_reversal_of_unknown_event_is_not_found(client: TestClient) -> None:
+    account_id = create_account(client)
+
+    response = client.post(reversal_url(account_id, 999999))
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == f"Event 999999 not found on account {account_id}."
+
+
+def test_reversal_of_another_accounts_event_is_not_found(client: TestClient) -> None:
+    hyatt = create_account(client)
+    marriott = create_account(client, name="Marriott Bonvoy")
+    marriott_event = create_event(client, marriott)
+
+    response = client.post(reversal_url(hyatt, marriott_event["id"]))
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == f"Event {marriott_event['id']} not found on account {hyatt}."
+
+
+def test_reversal_event_id_past_bigint_is_rejected_before_the_database(client: TestClient) -> None:
+    response = client.post(reversal_url(create_account(client), 2**63))
+
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["path", "event_id"]

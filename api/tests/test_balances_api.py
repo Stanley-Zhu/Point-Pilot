@@ -1,6 +1,7 @@
 """The /api/v1/balances route, called over HTTP through TestClient.
 
-There is no POST /api/v1/events yet, so tests write ledger events through the session directly.
+Tests write ledger events through the session directly, since the API can't record every kind
+(transfers, for one) and these tests are about the sum, not how events get in.
 """
 
 import uuid

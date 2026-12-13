@@ -116,9 +116,12 @@ Every path is under `/api/v1`, including `/health` and the docs; nothing is serv
 | `POST /api/v1/accounts` | Add a loyalty account to a program (409 if the program already has an open account, i.e. one that isn't closed) |
 | `GET /api/v1/accounts` | List every account, closed ones included, ordered by id |
 | `GET /api/v1/accounts/{id}` | One account's details (404 if it does not exist) |
+| `POST /api/v1/accounts/{id}/events` | Record a manual `earn`, `burn`, `expire` or `adjust` event; points must be positive for earn, negative for burn and expire, and non-zero for adjust (404 if the account does not exist, 422 for a bad kind or sign) |
+| `GET /api/v1/accounts/{id}/events` | The account's ledger events, newest `occurred_at` first (404 if the account does not exist) |
+| `POST /api/v1/accounts/{id}/events/{event_id}/reversal` | Undo an event by writing an opposite `reversal` event (404 if the event is not on that account, 409 if already reversed, 422 if the event is itself a reversal) |
 | `GET /api/v1/balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |
 
-The rest of the Phase 1a endpoints (ledger, events, snapshots, CSV import) are planned.
+The rest of the Phase 1a endpoints (transfers, snapshots, CSV import) are planned.
 
 ## Roadmap
 
