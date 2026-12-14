@@ -2,6 +2,7 @@ import type { RouteObject } from "react-router";
 import AppLayout from "./components/AppLayout";
 import DashboardPage from "./pages/DashboardPage";
 import { PageErrorPage, RootErrorPage } from "./pages/ErrorPage";
+import LedgerPage from "./pages/LedgerPage";
 import NotFoundPage from "./pages/NotFoundPage";
 import ProgramsPage from "./pages/ProgramsPage";
 
@@ -23,6 +24,7 @@ export const routes: RouteObject[] = [
         children: [
           { index: true, element: <DashboardPage /> },
           { path: "programs", element: <ProgramsPage /> },
+          { path: "accounts/:accountId", element: <LedgerPage /> },
           { path: "*", element: <NotFoundPage /> },
         ],
       },

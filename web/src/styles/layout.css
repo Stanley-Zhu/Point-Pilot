@@ -90,3 +90,16 @@
 .point-pilot-refresh .point-pilot-link { color: inherit; }
 
 .point-pilot-note { color: var(--muted); font-size: 0.8rem; margin-top: 24px; }
+
+/* Read by screen readers, not shown: extra words that make a repeated control's name unique. */
+.point-pilot-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

@@ -1,0 +1,94 @@
+/* Ledger page. The frame, page header, links and states are in layout.css; tables in table.css. */
+.point-pilot-ledger-pts {
+  font-size: 2rem;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  margin: 14px 0 0;
+}
+.point-pilot-ledger-pts small { font-size: 0.85rem; color: var(--muted); margin-left: 6px; letter-spacing: 0; }
+.point-pilot-neg { color: var(--warn); }
+
+.point-pilot-ledger-section { margin-bottom: 40px; }
+.point-pilot-section-title { font-size: 1.05rem; font-weight: 500; margin: 0 0 14px; }
+
+/* Add-event form */
+.point-pilot-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 16px 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px 22px;
+}
+.point-pilot-field { display: flex; flex-direction: column; gap: 6px; font-size: 0.9rem; }
+.point-pilot-field-wide { grid-column: 1 / -1; }
+.point-pilot-field label { font-weight: 500; }
+.point-pilot-field input,
+.point-pilot-field select {
+  font: inherit;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.point-pilot-field input:focus-visible,
+.point-pilot-field select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Not color alone: the message below the field says what's wrong. */
+.point-pilot-field input[aria-invalid="true"] { border-color: var(--warn); }
+.point-pilot-hint { color: var(--muted); font-size: 0.8rem; margin: 0; }
+.point-pilot-field-error { color: var(--warn); font-size: 0.8rem; font-weight: 500; margin: 0; }
+
+.point-pilot-form-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; }
+.point-pilot-form-status { margin: 0; color: var(--muted); font-size: 0.85rem; }
+.point-pilot-form-error {
+  grid-column: 1 / -1;
+  color: var(--warn);
+  font-size: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.point-pilot-form-error b { font-weight: 500; }
+.point-pilot-form-error ul { margin: 0; padding-left: 18px; }
+
+.point-pilot-button {
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--bg);
+  background: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 999px;
+  padding: 7px 16px;
+  cursor: pointer;
+}
+.point-pilot-button:disabled,
+.point-pilot-button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
+.point-pilot-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.point-pilot-load-more { margin-top: 16px; }
+
+/* Events table */
+.point-pilot-ledger-table tbody th { font-weight: 400; white-space: nowrap; }
+/* Rows take focus only from Load more; show where reading continues. */
+.point-pilot-ledger-table tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.point-pilot-num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.point-pilot-detail { display: block; color: var(--muted); font-size: 0.8rem; }
+.point-pilot-badge {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 0 8px;
+  margin-left: 8px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+/* Dimmed and struck through, with the Undone badge saying so in words. */
+.point-pilot-undone { color: var(--muted); }
+.point-pilot-undone .point-pilot-num { text-decoration: line-through; }
+.point-pilot-link:disabled { opacity: 0.6; cursor: default; }
+
+.point-pilot-feedback { font-size: 0.85rem; margin: 0 0 16px; }
+.point-pilot-feedback.point-pilot-warn { color: var(--warn); }
+.point-pilot-feedback:focus { outline: none; }
+.point-pilot-sample-note { margin: 0 0 24px; }
