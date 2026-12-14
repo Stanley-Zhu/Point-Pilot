@@ -197,7 +197,7 @@ def reverse_operation(
             f"Event {event.id} is a reversal; undoing a reversal is not supported."
         )
     now = now or datetime.now(UTC)
-    reversals = []
+    reversals: list[LedgerEvent] = []
     for original in operation_of(db, event):
         account = db.get_one(Account, original.account_id)
         reversals.append(

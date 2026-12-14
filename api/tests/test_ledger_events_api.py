@@ -395,7 +395,7 @@ def create_events(client: TestClient, account_id: int, count: int) -> list[int]:
     return ids[::-1]
 
 
-def list_page(client: TestClient, account_id: int, **params: object) -> dict[str, Any]:
+def list_page(client: TestClient, account_id: int, **params: str | int) -> dict[str, Any]:
     response = client.get(events_url(account_id), params=params)
     assert response.status_code == 200, response.text
     return response.json()
@@ -447,7 +447,7 @@ def test_walking_the_pages_returns_every_event_once_in_order(client: TestClient)
     cursor = None
 
     while True:
-        params: dict[str, object] = {"limit": 3}
+        params: dict[str, str | int] = {"limit": 3}
         if cursor is not None:
             params["cursor"] = cursor
         page = list_page(client, account_id, **params)
