@@ -1,7 +1,8 @@
 """The ledger's write path and rules, shared by every writer: the API routes (events, transfers)
 now, and later CSV import and the email worker.
 
-record_event() is the only way app code writes a ledger event, so no writer can skip a rule.
+record_event() is the only way app code writes a ledger event, so no writer can skip a rule;
+record_transfer() runs the same checks (_build_event) on both legs before adding either.
 Nothing here commits: callers commit, so several events form one transaction. Plain Python,
 not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipped row).
 """
@@ -116,6 +117,40 @@ def record_event(
     A broken rule raises LedgerRuleError before anything is added, so a writer that commits
     many events at once learns which one is bad.
     """
+    event = _build_event(
+        account,
+        kind=kind,
+        points=points,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        external_ref=external_ref,
+        transfer_group_id=transfer_group_id,
+        reverses_event_id=reverses_event_id,
+        snapshot_id=snapshot_id,
+    )
+    db.add(event)
+    return event
+
+
+def _build_event(
+    account: Account,
+    *,
+    kind: LedgerEventKind,
+    points: int,
+    occurred_at: datetime,
+    source: LedgerEventSource,
+    note: str | None = None,
+    external_ref: str | None = None,
+    transfer_group_id: uuid.UUID | None = None,
+    reverses_event_id: int | None = None,
+    snapshot_id: int | None = None,
+) -> LedgerEvent:
+    """record_event's checks and the event they allow, not yet in any session.
+
+    Takes no session, so it can't add or flush anything; a multi-event operation builds every
+    event first, then adds them all, and a broken rule leaves nothing behind.
+    """
     try:
         fields = LedgerEventFields(
             kind=kind,
@@ -133,9 +168,8 @@ def record_event(
     _check_points(fields.kind, fields.points)
     _check_links(fields.kind, fields.transfer_group_id, fields.reverses_event_id)
     validate_occurred_at(account, fields.occurred_at)
-    event = LedgerEvent(account_id=account.id, **fields.model_dump())
-    db.add(event)
-    return event
+    # No relationships on LedgerEvent, so nothing can cascade it into a session.
+    return LedgerEvent(account_id=account.id, **fields.model_dump())
 
 
 class TransferAmounts(BaseModel):
@@ -180,14 +214,15 @@ def record_transfer(
         raise LedgerRuleError(_describe(exc)) from exc
     if from_account.id == to_account.id:
         raise LedgerRuleError("to_account_id must be a different account from from_account_id.")
-    # Checked here, not left to record_event, so the message names the amount that is wrong.
+    # Checked here, not left to the event checks, so the message names the amount that is wrong.
     for name, amount in (("points_out", amounts.points_out), ("points_in", amounts.points_in)):
         if not 0 < amount <= MAX_POINTS:
             raise LedgerRuleError(f"{name} must be between 1 and {MAX_POINTS}.")
 
     group = uuid.uuid4()
-    out_leg = record_event(
-        db,
+    # Both legs are built, and so checked, before either is added: a failing in leg leaves
+    # nothing in the session for a later flush or commit to write.
+    out_leg = _build_event(
         from_account,
         kind="transfer_out",
         points=-amounts.points_out,
@@ -196,21 +231,16 @@ def record_transfer(
         note=note,
         transfer_group_id=group,
     )
-    try:
-        in_leg = record_event(
-            db,
-            to_account,
-            kind="transfer_in",
-            points=amounts.points_in,
-            occurred_at=occurred_at,
-            source=source,
-            note=note,
-            transfer_group_id=group,
-        )
-    except LedgerRuleError:
-        # Never flushed (record_event runs no query), so expunging drops it without a trace.
-        db.expunge(out_leg)
-        raise
+    in_leg = _build_event(
+        to_account,
+        kind="transfer_in",
+        points=amounts.points_in,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        transfer_group_id=group,
+    )
+    db.add_all([out_leg, in_leg])
     return RecordedTransfer(group, out_leg, in_leg)
 
 

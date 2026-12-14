@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.event import listen
 from sqlalchemy.orm import Session
 
 from app.ledger import (
@@ -426,3 +427,24 @@ def test_record_transfer_occurred_at_without_a_time_zone_is_rejected(
         "occurred_at must include a time zone",
         occurred_at=datetime(2026, 11, 1),
     )
+
+
+
+def test_record_transfer_whose_in_leg_fails_never_adds_the_out_leg(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    account.opened_on = date(2026, 12, 1)
+    db.flush()
+    added: list[object] = []
+
+    # Added at all, not just flushed: any flush before the error (an autoflush, say) would
+    # write a pending out leg that removing it from the session afterwards can't take back.
+    def track(_session: Session, obj: object) -> None:
+        added.append(obj)
+
+    listen(db, "transient_to_pending", track)
+
+    with pytest.raises(LedgerRuleError, match=f"account {account.id}'s opened_on"):
+        transfer(db, other_account, account)
+
+    assert added == []
