@@ -8,8 +8,9 @@ not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipp
 
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal, get_args
+from typing import Literal
 
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -41,6 +42,27 @@ EARLIEST_ZONE_OFFSET = timedelta(hours=14)
 
 class LedgerRuleError(ValueError):
     """An event breaks a ledger rule. The message names the field and is safe to show the user."""
+
+
+class LedgerEventFields(BaseModel):
+    """The values record_event stores, checked for type. Internal, not an API shape.
+
+    Strict, so nothing is coerced: callers such as CSV import may pass unparsed values, a bool
+    would pass as an int, and the database would silently round a float into the ledger.
+    """
+
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    kind: LedgerEventKind
+    points: int
+    # Its time zone is checked by validate_occurred_at, with the other date rules.
+    occurred_at: datetime
+    source: LedgerEventSource
+    note: str | None
+    external_ref: str | None
+    transfer_group_id: uuid.UUID | None
+    reverses_event_id: int | None
+    snapshot_id: int | None
 
 
 def latest_occurred_at() -> datetime:
@@ -92,74 +114,33 @@ def record_event(
     """Check every ledger rule, then add one event to the session. The caller commits.
 
     A broken rule raises LedgerRuleError before anything is added, so a writer that commits
-    many events at once learns which one is bad. The database CHECKs stay as a backstop.
+    many events at once learns which one is bad.
     """
-    _check_types(
-        kind=kind,
-        points=points,
-        occurred_at=occurred_at,
-        source=source,
-        note=note,
-        external_ref=external_ref,
-        transfer_group_id=transfer_group_id,
-        reverses_event_id=reverses_event_id,
-        snapshot_id=snapshot_id,
-    )
-    _check_kind_and_source(kind, source)
-    _check_points(kind, points)
-    _check_links(kind, transfer_group_id, reverses_event_id)
-    validate_occurred_at(account, occurred_at)
-    event = LedgerEvent(
-        account_id=account.id,
-        kind=kind,
-        points=points,
-        occurred_at=occurred_at,
-        source=source,
-        note=note,
-        external_ref=external_ref,
-        transfer_group_id=transfer_group_id,
-        reverses_event_id=reverses_event_id,
-        snapshot_id=snapshot_id,
-    )
+    try:
+        fields = LedgerEventFields(
+            kind=kind,
+            points=points,
+            occurred_at=occurred_at,
+            source=source,
+            note=note,
+            external_ref=external_ref,
+            transfer_group_id=transfer_group_id,
+            reverses_event_id=reverses_event_id,
+            snapshot_id=snapshot_id,
+        )
+    except ValidationError as exc:
+        raise LedgerRuleError(_describe(exc)) from exc
+    _check_points(fields.kind, fields.points)
+    _check_links(fields.kind, fields.transfer_group_id, fields.reverses_event_id)
+    validate_occurred_at(account, fields.occurred_at)
+    event = LedgerEvent(account_id=account.id, **fields.model_dump())
     db.add(event)
     return event
 
 
-# The type record_event expects for each argument it stores, and which may be None.
-_FIELD_TYPES = {
-    "kind": str,
-    "points": int,
-    "occurred_at": datetime,
-    "source": str,
-    "note": str,
-    "external_ref": str,
-    "transfer_group_id": uuid.UUID,
-    "reverses_event_id": int,
-    "snapshot_id": int,
-}
-_NULLABLE = {"note", "external_ref", "transfer_group_id", "reverses_event_id", "snapshot_id"}
-_TYPE_NAMES = {str: "a string", int: "an integer", datetime: "a datetime", uuid.UUID: "a UUID"}
-
-
-def _check_types(**fields: object) -> None:
-    # Callers like CSV import may pass unparsed values: a bool passes as an int, and the
-    # database would silently round a float into the append-only ledger.
-    for name, value in fields.items():
-        if value is None and name in _NULLABLE:
-            continue
-        expected = _FIELD_TYPES[name]
-        # Exactly int, since bool is an int subclass; a date fails, since it isn't a datetime.
-        ok = type(value) is int if expected is int else isinstance(value, expected)
-        if not ok:
-            raise LedgerRuleError(f"{name} must be {_TYPE_NAMES[expected]}.")
-
-
-def _check_kind_and_source(kind: str, source: str) -> None:
-    # Typed as Literals, but callers may pass unchecked strings (a CSV column, say).
-    if kind not in get_args(LedgerEventKind):
-        raise LedgerRuleError(f"kind {kind!r} is not a known kind.")
-    if source not in get_args(LedgerEventSource):
-        raise LedgerRuleError(f"source {source!r} is not a known source.")
+def _describe(exc: ValidationError) -> str:
+    """Every bad field in one message, such as "points: Input should be a valid integer"."""
+    return "; ".join(f"{error['loc'][0]}: {error['msg']}" for error in exc.errors()) + "."
 
 
 def _check_points(kind: str, points: int) -> None:

@@ -66,14 +66,19 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   transfers, CSV import, email worker) can skip one; callers commit so multi-event operations
   are atomic.
 - 2026-12-13: `record_event()` checks every ledger rule (kind, source, sign, transfer group,
-  reversal target, points cap, dates) and raises `LedgerRuleError`; the database CHECKs stay as
-  a backstop. Why: writers that add many events and commit once (CSV import, email worker) get
+  reversal target, points cap, dates) and raises `LedgerRuleError`; the existing database CHECKs
+  stay (see the CHECK constraints entry below). Why: writers that add many events and commit once (CSV import, email worker) get
   a per-event error instead of an unattributable failure at commit, and the rules live in one
   place. The Pydantic schema keeps its points cap and occurred_at range as a backup for API
   input, sharing record_event's constants; record_event stays the authority.
-- 2026-12-13: `record_event()` checks the types of its arguments as well as the ledger rules.
-  Why: callers other than the API (CSV import, email worker) may pass unparsed values; a bool
-  passes as an int and a float would be silently rounded into the append-only ledger.
+- 2026-12-13: `record_event()` validates its argument types with a strict internal Pydantic
+  model (`LedgerEventFields` in app/ledger.py) before the ledger rules. Why: one source of truth
+  for types, and a caller like CSV import gets every bad field in a row at once.
 - 2026-12-13: Event lists stay ordered by `occurred_at`; backdated imports landing behind a
   client's cursor are left until a need arises (e.g. an insertion-ordered feed for sync or email
   review).
+- 2026-12-13: The existing CHECK constraints stay; no new ones are added as a backup for API
+  rules. Only rules whose violation would break the schema (types, NOT NULL, keys, uniqueness,
+  values the driver can't read) belong in the database; every other rule lives in
+  `record_event()`. Why: CHECKs only see one row, and duplicating every rule in SQL grows harder
+  to keep in step as rules multiply.

@@ -163,11 +163,11 @@ def test_record_event_accepts_every_kind_with_its_rules_met(
 
 
 def test_unknown_kind_is_rejected(db: Session, account: Account) -> None:
-    assert_rejected(db, account, "kind 'bonus' is not a known kind", kind="bonus")
+    assert_rejected(db, account, "kind: Input should be 'earn', 'burn'", kind="bonus")
 
 
 def test_unknown_source_is_rejected(db: Session, account: Account) -> None:
-    assert_rejected(db, account, "source 'fax' is not a known source", source="fax")
+    assert_rejected(db, account, "source: Input should be 'manual', 'csv'", source="fax")
 
 
 @pytest.mark.parametrize(
@@ -236,19 +236,24 @@ def test_target_on_a_non_reversal_is_rejected(db: Session, account: Account) -> 
 @pytest.mark.parametrize(
     ("field", "value", "message"),
     [
-        ("points", True, "points must be an integer"),
-        ("points", 1.5, "points must be an integer"),
-        ("points", "500", "points must be an integer"),
-        ("occurred_at", "2026-11-01T00:00:00Z", "occurred_at must be a datetime"),
-        ("occurred_at", date(2026, 11, 1), "occurred_at must be a datetime"),
-        ("kind", 1, "kind must be a string"),
-        ("source", None, "source must be a string"),
-        ("note", 42, "note must be a string"),
-        ("external_ref", 42, "external_ref must be a string"),
-        ("transfer_group_id", str(uuid.uuid4()), "transfer_group_id must be a UUID"),
-        ("reverses_event_id", "1", "reverses_event_id must be an integer"),
-        ("reverses_event_id", True, "reverses_event_id must be an integer"),
-        ("snapshot_id", 1.0, "snapshot_id must be an integer"),
+        ("points", True, "points: Input should be a valid integer"),
+        ("points", 1.5, "points: Input should be a valid integer"),
+        ("points", "500", "points: Input should be a valid integer"),
+        ("occurred_at", "2026-11-01T00:00:00Z", "occurred_at: Input should be a valid datetime"),
+        ("occurred_at", date(2026, 11, 1), "occurred_at: Input should be a valid datetime"),
+        ("occurred_at", datetime(2026, 11, 1), "occurred_at must include a time zone"),
+        ("kind", 1, "kind: Input should be 'earn'"),
+        ("source", None, "source: Input should be 'manual'"),
+        ("note", 42, "note: Input should be a valid string"),
+        ("external_ref", 42, "external_ref: Input should be a valid string"),
+        (
+            "transfer_group_id",
+            str(uuid.uuid4()),
+            "transfer_group_id: Input should be an instance of UUID",
+        ),
+        ("reverses_event_id", "1", "reverses_event_id: Input should be a valid integer"),
+        ("reverses_event_id", True, "reverses_event_id: Input should be a valid integer"),
+        ("snapshot_id", 1.0, "snapshot_id: Input should be a valid integer"),
     ],
 )
 def test_wrong_argument_types_are_rejected(
@@ -267,3 +272,21 @@ def test_wrong_argument_types_are_rejected(
 
     db.flush()
     assert event_count(db) == 0
+
+
+def test_every_bad_field_is_named_in_one_error(db: Session, account: Account) -> None:
+    fields: dict[str, Any] = {
+        "kind": "earn",
+        "points": "500",
+        "occurred_at": "2026-11-01",
+        "source": "fax",
+    }
+
+    with pytest.raises(LedgerRuleError) as exc_info:
+        record_event(db, account, **fields)
+
+    assert str(exc_info.value) == (
+        "points: Input should be a valid integer; "
+        "occurred_at: Input should be a valid datetime; "
+        "source: Input should be 'manual', 'csv', 'email' or 'reconciliation'."
+    )
