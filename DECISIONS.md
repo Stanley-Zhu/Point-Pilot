@@ -61,24 +61,36 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
 - 2026-12-13: Undo reverses a whole operation (a single event, or every event of a transfer;
   later a snapshot with its adjust) in one transaction, or nothing. Why: undoing one side of a
   multi-event operation leaves the ledger inconsistent.
-- 2026-12-13: Every ledger write goes through `record_event()` in app/ledger.py, which applies
-  the ledger rules and never commits. Why: one place to enforce the rules, so no writer (routes,
+- 2026-12-13: Every ledger event is built and checked by `_build_event()` in app/ledger.py, which
+  never adds or commits. Single events are added with `record_event()`; multi-event operations
+  (transfers, undo) build every event first and add them together, so a failure adds nothing.
+  Callers commit. Why: one place to enforce the rules, so no writer (routes,
   transfers, CSV import, email worker) can skip one; callers commit so multi-event operations
   are atomic.
-- 2026-12-13: `record_event()` checks every ledger rule (kind, source, sign, transfer group,
-  reversal target, points cap, dates) and raises `LedgerRuleError`; the existing database CHECKs
+- 2026-12-13: `_build_event()` (behind `record_event()`) checks every per-event ledger rule (kind,
+  source, sign, transfer group, reversal target, points cap, dates) and raises `LedgerRuleError`; the existing database CHECKs
   stay (see the CHECK constraints entry below). Why: writers that add many events and commit once (CSV import, email worker) get
   a per-event error instead of an unattributable failure at commit, and the rules live in one
   place. The Pydantic schema keeps its points cap and occurred_at range as a backup for API
   input, sharing record_event's constants; record_event stays the authority.
-- 2026-12-13: `record_event()` validates its argument types with a strict internal Pydantic
-  model (`LedgerEventFields` in app/ledger.py) before the ledger rules. Why: one source of truth
+- 2026-12-13: `_build_event()` (behind `record_event()`) validates its argument types with a
+  strict internal Pydantic model (`LedgerEventFields` in app/ledger.py) before the ledger rules. Why: one source of truth
   for types, and a caller like CSV import gets every bad field in a row at once.
 - 2026-12-13: Event lists stay ordered by `occurred_at`; backdated imports landing behind a
   client's cursor are left until a need arises (e.g. an insertion-ordered feed for sync or email
   review).
 - 2026-12-13: The existing CHECK constraints stay; no new ones are added as a backup for API
   rules. Only rules whose violation would break the schema (types, NOT NULL, keys, uniqueness,
-  values the driver can't read) belong in the database; every other rule lives in
-  `record_event()`. Why: CHECKs only see one row, and duplicating every rule in SQL grows harder
+  values the driver can't read) belong in the database; every other rule lives in app/ledger.py
+  (`_build_event()`, and operation rules such as `record_transfer()`'s). Why: CHECKs only see one row, and duplicating every rule in SQL grows harder
   to keep in step as rules multiply.
+- 2026-12-13: Transfers are allowed only between two active accounts on different programs, and
+  the source balance must cover points_out (checked with the source row locked). Why: a transfer
+  can't move points the account doesn't have, closed accounts can't transfer, and a same-program
+  transfer moves nothing.
+- 2026-12-13: Transfer ratios live in `transfer_ratios`, one current ratio per program pair,
+  editable through the API; a transfer's points_in must equal
+  floor(points_out × ratio × (1 + bonus_percent/100)), with an optional bonus_percent. A pair
+  with no ratio can't transfer. Why: catches mistyped amounts; past transfers keep their
+  recorded amounts, so editing a ratio never rewrites history; the bonus field lets transfer
+  bonuses be recorded exactly.

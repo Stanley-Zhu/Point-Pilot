@@ -31,8 +31,8 @@ def load_account(db: Session, account_id: int, field: str) -> Account:
 def create_transfer(body: TransferCreate, db: DbSession) -> TransferRead:
     """Record a manual transfer. Both legs are committed together, or neither.
 
-    Closed accounts are allowed on either side, as with events, so a late transfer can be
-    recorded. The source may go negative: hand-entered balances may be incomplete.
+    record_transfer applies the rules: active accounts on different programs, a ratio for the
+    pair that points_in matches, and a source balance that covers points_out.
     """
     from_account = load_account(db, body.from_account_id, "from_account_id")
     to_account = load_account(db, body.to_account_id, "to_account_id")
@@ -46,8 +46,11 @@ def create_transfer(body: TransferCreate, db: DbSession) -> TransferRead:
             occurred_at=body.occurred_at,
             source="manual",
             note=body.note,
+            bonus_percent=body.bonus_percent,
         )
     except LedgerRuleError as exc:
+        # Releases the source row's lock, if the balance check took it.
+        db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     db.commit()
     return TransferRead(

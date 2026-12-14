@@ -1,5 +1,5 @@
 """The ledger's write path and rules, shared by every writer: the API routes (events, transfers)
-now, and later CSV import and the email worker.
+now, and later CSV import and the email worker. Also the transfer-ratio rules transfers rely on.
 
 record_event() is the only way app code writes a ledger event, so no writer can skip a rule;
 record_transfer() runs the same checks (_build_event) on both legs before adding either.
@@ -15,7 +15,8 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Account, LedgerEvent
+from app.models import Account, LedgerEvent, TransferRatio
+from app.models.views import account_balances
 
 # Mirrors ck_ledger_events_kind.
 LedgerEventKind = Literal[
@@ -39,6 +40,10 @@ FUTURE_SLACK = timedelta(days=1)
 EARLIEST_OCCURRED_AT = datetime(1970, 1, 1, tzinfo=UTC)
 # UTC+14 is the earliest time zone, so its midnight is the first instant any date can begin.
 EARLIEST_ZONE_OFFSET = timedelta(hours=14)
+# Real ratios are small numbers (1:1, 3:1, 5:4); the cap keeps units well inside BIGINT.
+MAX_RATIO_UNITS = 10**6
+# A transfer bonus of up to +1000%; real ones are rarely above +100%.
+MAX_BONUS_PERCENT = 1000
 
 
 class LedgerRuleError(ValueError):
@@ -173,13 +178,36 @@ def _build_event(
 
 
 class TransferAmounts(BaseModel):
-    """record_transfer's amounts, checked for type before they are negated. Internal."""
+    """record_transfer's amounts, checked for type before they are used. Internal."""
 
     # Strict for the same reasons as LedgerEventFields; also, -True and -"5" must not slip through.
     model_config = ConfigDict(strict=True, frozen=True)
 
     points_out: int
     points_in: int
+    bonus_percent: int
+
+
+def validate_transfer_ratio(
+    from_program_id: int, to_program_id: int, from_units: int, to_units: int
+) -> None:
+    """A ratio links two different programs, with positive units on both sides."""
+    if from_program_id == to_program_id:
+        raise LedgerRuleError("to_program_id must be a different program from from_program_id.")
+    for name, units in (("from_units", from_units), ("to_units", to_units)):
+        if not 1 <= units <= MAX_RATIO_UNITS:
+            raise LedgerRuleError(f"{name} must be between 1 and {MAX_RATIO_UNITS}.")
+
+
+def expected_points_in(points_out: int, ratio: TransferRatio, bonus_percent: int) -> int:
+    # Rounded down, in integers only: programs don't award fractions of a point.
+    return (points_out * ratio.to_units * (100 + bonus_percent)) // (ratio.from_units * 100)
+
+
+def balance_of(db: Session, account: Account) -> int:
+    return db.scalar(
+        select(account_balances.c.points).where(account_balances.c.account_id == account.id)
+    ) or 0
 
 
 class RecordedTransfer(NamedTuple):
@@ -200,16 +228,19 @@ def record_transfer(
     occurred_at: datetime,
     source: LedgerEventSource,
     note: str | None = None,
+    bonus_percent: int = 0,
 ) -> RecordedTransfer:
     """Add a transfer's two legs, out then in, sharing a new transfer_group_id. The caller commits.
 
-    Amounts are positive; the out leg is negated here. They may differ, since programs
-    transfer at ratios (1:1, 3:1 and so on). A source balance going negative is not checked:
-    balances are entered by hand and may be incomplete. Raises LedgerRuleError with nothing
-    added if either leg breaks a rule.
+    Amounts are positive; the out leg is negated here. Both accounts must be active and on
+    different programs, the pair needs a transfer ratio, points_in must be exactly what that
+    ratio (plus bonus_percent) gives for points_out, and the source balance must cover
+    points_out. Raises LedgerRuleError with nothing added if any rule is broken.
     """
     try:
-        amounts = TransferAmounts(points_out=points_out, points_in=points_in)
+        amounts = TransferAmounts(
+            points_out=points_out, points_in=points_in, bonus_percent=bonus_percent
+        )
     except ValidationError as exc:
         raise LedgerRuleError(_describe(exc)) from exc
     if from_account.id == to_account.id:
@@ -218,6 +249,36 @@ def record_transfer(
     for name, amount in (("points_out", amounts.points_out), ("points_in", amounts.points_in)):
         if not 0 < amount <= MAX_POINTS:
             raise LedgerRuleError(f"{name} must be between 1 and {MAX_POINTS}.")
+    if not 0 <= amounts.bonus_percent <= MAX_BONUS_PERCENT:
+        raise LedgerRuleError(f"bonus_percent must be between 0 and {MAX_BONUS_PERCENT}.")
+    # Before the status check: only one account per program can be open, so two on the same
+    # program means one is closed, and moving points within a program is the clearer mistake.
+    if from_account.program_id == to_account.program_id:
+        raise LedgerRuleError(
+            "to_account_id must be on a different program from from_account_id."
+        )
+    for name, account in (("from_account_id", from_account), ("to_account_id", to_account)):
+        if account.status != "active":
+            raise LedgerRuleError(
+                f"{name} must be an active account; account {account.id} is {account.status}."
+            )
+    ratio = db.scalar(
+        select(TransferRatio).where(
+            TransferRatio.from_program_id == from_account.program_id,
+            TransferRatio.to_program_id == to_account.program_id,
+        )
+    )
+    if ratio is None:
+        raise LedgerRuleError(
+            f"No transfer ratio from program {from_account.program_id} "
+            f"to program {to_account.program_id}."
+        )
+    expected = expected_points_in(amounts.points_out, ratio, amounts.bonus_percent)
+    if amounts.points_in != expected:
+        raise LedgerRuleError(
+            f"points_in must be {expected} for {amounts.points_out} points_out at "
+            f"{ratio.from_units}:{ratio.to_units} with a {amounts.bonus_percent}% bonus."
+        )
 
     group = uuid.uuid4()
     # Both legs are built, and so checked, before either is added: a failing in leg leaves
@@ -240,6 +301,13 @@ def record_transfer(
         note=note,
         transfer_group_id=group,
     )
+    # Locked until the caller commits, so two transfers at once can't both spend one balance.
+    db.execute(select(Account.id).where(Account.id == from_account.id).with_for_update())
+    balance = balance_of(db, from_account)
+    if balance < amounts.points_out:
+        raise LedgerRuleError(
+            f"points_out must not exceed account {from_account.id}'s balance, {balance}."
+        )
     db.add_all([out_leg, in_leg])
     return RecordedTransfer(group, out_leg, in_leg)
 

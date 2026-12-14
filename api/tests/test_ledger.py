@@ -12,11 +12,16 @@ from sqlalchemy.orm import Session
 from app.ledger import (
     LedgerRuleError,
     RecordedTransfer,
+    expected_points_in,
     record_event,
     record_transfer,
     reverse_operation,
+    validate_transfer_ratio,
 )
-from app.models import Account, LedgerEvent, Program
+from app.models import Account, LedgerEvent, Program, TransferRatio
+
+# After every opened_on the tests use, so funding an account never trips the date rule.
+EARNED_AT = datetime(2026, 12, 5, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -300,14 +305,22 @@ def test_every_bad_field_is_named_in_one_error(db: Session, account: Account) ->
 
 
 @pytest.fixture
-def other_account(db: Session) -> Account:
+def other_account(db: Session, account: Account) -> Account:
+    """A Chase account holding 10,000 points, with a 3:1 ratio from Chase to account's program."""
     program = Program(name="Chase Ultimate Rewards", kind="bank", currency_name="points")
     db.add(program)
     db.flush()
-    account = Account(program_id=program.id, opened_on=date(2020, 1, 1))
-    db.add(account)
+    chase = Account(program_id=program.id, opened_on=date(2020, 1, 1))
+    db.add(chase)
+    db.flush()
+    db.add(
+        TransferRatio(
+            from_program_id=program.id, to_program_id=account.program_id, from_units=3, to_units=1
+        )
+    )
+    record(db, chase, points=10_000, occurred_at=EARNED_AT)
     db.commit()
-    return account
+    return chase
 
 
 def transfer(
@@ -319,6 +332,7 @@ def transfer(
     points_out: Any = 3_000,
     points_in: Any = 1_000,
     occurred_at: datetime = datetime(2026, 11, 1, tzinfo=UTC),
+    bonus_percent: Any = 0,
 ) -> RecordedTransfer:
     """A valid 3:1 manual transfer; tests override only the fields they are checking."""
     return record_transfer(
@@ -330,6 +344,7 @@ def transfer(
         occurred_at=occurred_at,
         source="manual",
         note="Hyatt award",
+        bonus_percent=bonus_percent,
     )
 
 
@@ -375,11 +390,12 @@ def test_record_transfer_legs_share_the_group_time_source_and_note(
 def test_record_transfer_does_not_commit(
     db: Session, account: Account, other_account: Account
 ) -> None:
+    before = event_count(db)
     transfer(db, other_account, account)
 
     db.rollback()
 
-    assert event_count(db) == 0
+    assert event_count(db) == before
 
 
 def test_record_transfer_to_the_same_account_is_rejected(db: Session, account: Account) -> None:
@@ -410,11 +426,11 @@ def test_record_transfer_amount_of_the_wrong_type_is_rejected(
 def test_record_transfer_before_either_accounts_opened_on_adds_neither_leg(
     db: Session, account: Account, other_account: Account, opened_late: str
 ) -> None:
-    # With opened_late "to", the in leg fails after the out leg is already in the session.
-    late = account if opened_late == "from" else other_account
+    # With opened_late "to", the in leg fails after the out leg is built.
+    late = other_account if opened_late == "from" else account
     late.opened_on = date(2026, 12, 1)
 
-    assert_transfer_rejected(db, account, other_account, f"account {late.id}'s opened_on")
+    assert_transfer_rejected(db, other_account, account, f"account {late.id}'s opened_on")
 
 
 def test_record_transfer_occurred_at_without_a_time_zone_is_rejected(
@@ -477,3 +493,206 @@ def test_reverse_operation_whose_later_reversal_fails_adds_none(
         reverse_operation(db, out_leg)
 
     assert added == []
+
+
+def set_ratio(db: Session, from_units: int, to_units: int) -> None:
+    """Changes the fixtures' Chase-to-Hyatt ratio."""
+    ratio = db.scalars(select(TransferRatio)).one()
+    ratio.from_units, ratio.to_units = from_units, to_units
+    db.flush()
+
+
+def test_record_transfer_with_a_bonus_adds_it_to_points_in(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    set_ratio(db, 1, 1)
+
+    recorded = transfer(
+        db, other_account, account, points_out=1_000, points_in=1_300, bonus_percent=30
+    )
+
+    assert (recorded.out_leg.points, recorded.in_leg.points) == (-1_000, 1_300)
+
+
+def test_record_transfer_rounds_points_in_down(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    # 1,000 at 3:1 with +25% is 416.67.
+    recorded = transfer(
+        db, other_account, account, points_out=1_000, points_in=416, bonus_percent=25
+    )
+
+    assert recorded.in_leg.points == 416
+
+
+@pytest.mark.parametrize("points_in", [999, 1_001])
+def test_record_transfer_points_in_off_the_ratio_is_rejected(
+    db: Session, account: Account, other_account: Account, points_in: int
+) -> None:
+    assert_transfer_rejected(
+        db,
+        other_account,
+        account,
+        "points_in must be 1000 for 3000 points_out at 3:1 with a 0% bonus",
+        points_in=points_in,
+    )
+
+
+@pytest.mark.parametrize("bonus_percent", [-1, 1_001])
+def test_record_transfer_bonus_outside_0_to_1000_is_rejected(
+    db: Session, account: Account, other_account: Account, bonus_percent: int
+) -> None:
+    assert_transfer_rejected(
+        db,
+        other_account,
+        account,
+        "bonus_percent must be between 0 and 1000",
+        bonus_percent=bonus_percent,
+    )
+
+
+def test_record_transfer_bonus_of_the_wrong_type_is_rejected(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    assert_transfer_rejected(
+        db,
+        other_account,
+        account,
+        "bonus_percent: Input should be a valid integer",
+        bonus_percent="30",
+    )
+
+
+def test_record_transfer_without_a_ratio_is_rejected(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    # The fixtures' ratio is Chase to Hyatt only.
+    record(db, account, points=10_000, occurred_at=EARNED_AT)
+
+    assert_transfer_rejected(
+        db,
+        account,
+        other_account,
+        f"No transfer ratio from program {account.program_id} "
+        f"to program {other_account.program_id}",
+        points_out=1_000,
+        points_in=1_000,
+    )
+
+
+@pytest.mark.parametrize("closed_side", ["from_account_id", "to_account_id"])
+def test_record_transfer_with_a_closed_account_is_rejected(
+    db: Session, account: Account, other_account: Account, closed_side: str
+) -> None:
+    closed = other_account if closed_side == "from_account_id" else account
+    closed.status = "closed"
+    db.flush()
+
+    assert_transfer_rejected(
+        db,
+        other_account,
+        account,
+        f"{closed_side} must be an active account; account {closed.id} is closed",
+    )
+
+
+def test_record_transfer_within_one_program_is_rejected(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    other_account.status = "closed"
+    rejoined = Account(program_id=other_account.program_id, opened_on=date(2020, 1, 1))
+    db.add(rejoined)
+    db.flush()
+
+    assert_transfer_rejected(
+        db, other_account, rejoined, "to_account_id must be on a different program"
+    )
+
+
+def test_record_transfer_of_the_whole_balance_is_allowed(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    recorded = transfer(db, other_account, account, points_out=10_000, points_in=3_333)
+
+    assert recorded.out_leg.points == -10_000
+
+
+def test_record_transfer_beyond_the_balance_is_rejected(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    assert_transfer_rejected(
+        db,
+        other_account,
+        account,
+        f"points_out must not exceed account {other_account.id}'s balance, 10000",
+        points_out=10_002,
+        points_in=3_334,
+    )
+
+
+def test_record_transfer_counts_pending_events_in_the_balance(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    # A bulk writer's earlier, uncommitted burn is flushed before the balance is read.
+    record(db, other_account, kind="burn", points=-9_000)
+
+    assert_transfer_rejected(
+        db, other_account, account, "balance, 1000", points_out=3_000, points_in=1_000
+    )
+
+
+def test_record_transfer_locks_the_source_account_before_reading_its_balance(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    statements: list[str] = []
+
+    def capture(*args: Any) -> None:
+        statements.append(str(args[2]))
+
+    listen(db.connection(), "before_cursor_execute", capture)
+
+    transfer(db, other_account, account)
+
+    lock = next(i for i, sql in enumerate(statements) if "FOR UPDATE" in sql)
+    balance = next(i for i, sql in enumerate(statements) if "account_balances" in sql)
+    assert "FROM accounts" in statements[lock]
+    assert lock < balance
+
+
+@pytest.mark.parametrize(
+    ("from_units", "to_units", "message"),
+    [
+        (0, 1, "from_units must be between 1 and 1000000"),
+        (1, -1, "to_units must be between 1 and 1000000"),
+        (10**6 + 1, 1, "from_units must be between 1 and 1000000"),
+    ],
+)
+def test_ratio_units_outside_1_to_the_cap_are_rejected(
+    from_units: int, to_units: int, message: str
+) -> None:
+    with pytest.raises(LedgerRuleError, match=message):
+        validate_transfer_ratio(1, 2, from_units, to_units)
+
+
+def test_ratio_within_one_program_is_rejected() -> None:
+    with pytest.raises(LedgerRuleError, match="to_program_id must be a different program"):
+        validate_transfer_ratio(1, 1, 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("points_out", "from_units", "to_units", "bonus_percent", "expected"),
+    [
+        (1_000, 1, 1, 0, 1_000),
+        (1_000, 1, 2, 0, 2_000),
+        (1_000, 3, 1, 0, 333),
+        (1_000, 1, 1, 30, 1_300),
+        (1_000, 3, 1, 25, 416),
+        (10**12, 1, 10**6, 1_000, 11 * 10**18),
+    ],
+)
+def test_expected_points_in_rounds_down_in_integers(
+    points_out: int, from_units: int, to_units: int, bonus_percent: int, expected: int
+) -> None:
+    ratio = TransferRatio(from_units=from_units, to_units=to_units)
+
+    assert expected_points_in(points_out, ratio, bonus_percent) == expected

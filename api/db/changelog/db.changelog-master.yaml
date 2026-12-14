@@ -16,3 +16,5 @@ databaseChangeLog:
       file: changes/005-one-not-closed-account-per-program.sql
   - include:
       file: changes/006-account-opened-on.sql
+  - include:
+      file: changes/007-transfer-ratios.sql

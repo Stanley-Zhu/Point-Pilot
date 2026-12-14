@@ -16,6 +16,13 @@ router = APIRouter(prefix="/programs", tags=["programs"])
 # ids are BIGINT. An id past its range would fail in Postgres as a 500, so reject it here as a 422.
 ProgramId = Annotated[int, Path(ge=1, le=2**63 - 1)]
 
+# The foreign keys that keep a program from being deleted, and what each one means.
+PROGRAM_REFERENCES = {
+    "fk_accounts_program_id_programs": "accounts",
+    "fk_transfer_ratios_from_program_id_programs": "transfer ratios",
+    "fk_transfer_ratios_to_program_id_programs": "transfer ratios",
+}
+
 
 @router.get("")
 def list_programs(db: DbSession) -> list[ProgramRead]:
@@ -54,13 +61,14 @@ def delete_program(program_id: ProgramId, db: DbSession) -> None:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        # The foreign key decides, as with the name check above: a program with accounts stays.
+        # The foreign keys decide, as with the name check above: a program with accounts or
+        # transfer ratios stays.
         orig = exc.orig
-        if isinstance(orig, errors.ForeignKeyViolation) and (
-            orig.diag.constraint_name == "fk_accounts_program_id_programs"
-        ):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"Program {program_id} has accounts, so it cannot be deleted.",
-            ) from exc
+        if isinstance(orig, errors.ForeignKeyViolation):
+            referenced_by = PROGRAM_REFERENCES.get(orig.diag.constraint_name or "")
+            if referenced_by is not None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"Program {program_id} has {referenced_by}, so it cannot be deleted.",
+                ) from exc
         raise

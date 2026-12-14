@@ -127,7 +127,7 @@ def reverse_event(account_id: AccountId, event_id: EventId, db: DbSession) -> Re
         reversals = reverse_operation(db, original)
         db.commit()
     except LedgerRuleError as exc:
-        # reverse_operation adds nothing on a rule error; rolled back anyway so the session is clean.
+        # reverse_operation adds nothing on a rule error; rolled back so the session is clean.
         db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except IntegrityError as exc:
