@@ -20,9 +20,9 @@ set of review fixes) on the branch that is already checked out, then commit it.
 ## While you implement
 
 - React 19, TypeScript, and TanStack Query for all fetching; after a write, invalidate every
-  query it affects (see `useInvalidateLedger` in `api/ledgerEvents.ts`). Routes live in
+  query it affects (see `useInvalidateLedger` in `web/src/api/ledgerEvents.ts`). Routes live in
   `web/src/routes.tsx` (react-router data mode, no loaders or actions). Requests go through
-  `api/client.ts` (`getJson`, `postJson`, `ApiError`).
+  `web/src/api/client.ts` (`getJson`, `postJson`, `ApiError`).
 - Every page has one `<h1 tabIndex={-1}>` in every state, so `AppLayout` can focus it.
 - Accessibility, as the ledger screen set it: every control labelled; errors linked with
   `aria-describedby` and `aria-invalid`; `role="alert"` for errors and `role="status"` for
@@ -48,7 +48,8 @@ set of review fixes) on the branch that is already checked out, then commit it.
 ## Never
 
 - Push, open a PR, switch or create branches, or touch `main`. The orchestrator owns those.
-- Change `api/`. If the UI needs an API change, stop and report what it needs.
+- Change the Python API in the repo-root `api/`. If the UI needs an API change, stop and
+  report what it needs. The TypeScript mirrors under `web/src/api/` are yours to edit.
 - Read, print or copy `.env` files or any other secrets file.
 
 ## Report
