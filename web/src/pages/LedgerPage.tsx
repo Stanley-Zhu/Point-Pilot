@@ -1,4 +1,13 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
 import { Link, useParams } from "react-router";
 import { useBalances, type AccountBalance } from "../api/balances";
 import { ApiError, USE_SAMPLE } from "../api/client";
@@ -67,6 +76,13 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
   const [pointsInvalid, setPointsInvalid] = useState(false);
   const [dateInvalid, setDateInvalid] = useState(false);
   const [added, setAdded] = useState(false);
+  // Focus is moved after the render that shows the field's error or clears it, so a screen
+  // reader reads the field with its current description. The counter forces that render even
+  // when a repeated invalid submit changes no other state.
+  const [focusRequests, setFocusRequests] = useState(0);
+  const focusNext = useRef<HTMLInputElement | null>(null);
+  const pointsRef = useRef<HTMLInputElement>(null);
+  const dateRef = useRef<HTMLInputElement>(null);
   const ids = {
     heading: useId(),
     kind: useId(),
@@ -81,14 +97,30 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
 
   const preview = signedPoints(kind, points);
 
+  useEffect(() => {
+    focusNext.current?.focus();
+    focusNext.current = null;
+  }, [focusRequests]);
+
+  function requestFocus(input: HTMLInputElement | null) {
+    focusNext.current = input;
+    setFocusRequests((n) => n + 1);
+  }
+
   function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    // aria-disabled rather than disabled while sending, so the button keeps focus; hence this guard.
+    if (create.isPending) return;
     const signed = signedPoints(kind, points);
     const iso = localInputToIso(occurredAt);
     setPointsInvalid(signed === null);
     setDateInvalid(iso === null);
     setAdded(false);
-    if (signed === null || iso === null) return;
+    if (signed === null || iso === null) {
+      // The first invalid field, so its error is read out; nothing else announces it.
+      requestFocus(signed === null ? pointsRef.current : dateRef.current);
+      return;
+    }
 
     create.mutate(
       { kind, points: signed, occurred_at: iso, note: note.trim() || null },
@@ -98,6 +130,8 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
           setPoints("");
           setNote("");
           setAdded(true);
+          // Ready for the next event; the status message announces this one.
+          requestFocus(pointsRef.current);
         },
       }
     );
@@ -156,6 +190,7 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
           <label htmlFor={ids.points}>{kind === "adjust" ? "Points (+ or −)" : "Points"}</label>
           <input
             id={ids.points}
+            ref={pointsRef}
             type="text"
             // Adjust needs a minus key, which a numeric keypad may lack.
             inputMode={kind === "adjust" ? "text" : "numeric"}
@@ -180,6 +215,7 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
           <label htmlFor={ids.date}>Date and time</label>
           <input
             id={ids.date}
+            ref={dateRef}
             type="datetime-local"
             value={occurredAt}
             onChange={(e) => setOccurredAt(e.target.value)}
@@ -208,7 +244,7 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
         </div>
 
         <div className="point-pilot-form-actions">
-          <button type="submit" className="point-pilot-button" disabled={create.isPending}>
+          <button type="submit" className="point-pilot-button" aria-disabled={create.isPending}>
             {create.isPending ? "Adding…" : "Add event"}
           </button>
           {/* Always mounted, so screen readers announce the text when it appears. */}
@@ -280,11 +316,13 @@ function EventsTable({
   canUndo,
   undoingId,
   onUndo,
+  bodyRef,
 }: {
   events: LedgerEventRead[];
   canUndo: boolean;
   undoingId: number | null;
   onUndo: (event: LedgerEventRead) => void;
+  bodyRef: Ref<HTMLTableSectionElement>;
 }) {
   const captionId = useId();
   const byId = useMemo(() => new Map(events.map((e) => [e.id, e])), [events]);
@@ -312,11 +350,12 @@ function EventsTable({
             )}
           </tr>
         </thead>
-        <tbody>
+        <tbody ref={bodyRef}>
           {events.map((e) => {
             const isUndone = undone.has(e.id);
             return (
-              <tr key={e.id} className={isUndone ? "point-pilot-undone" : undefined}>
+              // tabIndex so Load more can move focus to the first row it added.
+              <tr key={e.id} className={isUndone ? "point-pilot-undone" : undefined} tabIndex={-1}>
                 <th scope="row">
                   <time dateTime={e.occurred_at}>{formatOccurredAt(e.occurred_at)}</time>
                 </th>
@@ -359,6 +398,28 @@ function EventsSection({ accountId }: { accountId: number }) {
   const headingId = useId();
 
   const loaded = useMemo(() => events.data?.pages.flatMap((p) => p.events) ?? [], [events.data]);
+
+  // Load more can vanish after the last page, so focus would fall to <body>; the first new row
+  // is where reading continues. Checked on every change to the list, as the fetch's promise can
+  // settle before or after the rows render.
+  const bodyRef = useRef<HTMLTableSectionElement>(null);
+  const focusRowAt = useRef<number | null>(null);
+  useEffect(() => {
+    const index = focusRowAt.current;
+    const row = index === null ? undefined : bodyRef.current?.rows[index];
+    if (!row) return;
+    focusRowAt.current = null;
+    row.focus();
+  }, [loaded]);
+
+  async function loadMore() {
+    // aria-disabled rather than disabled while fetching, so the button keeps focus; hence this guard.
+    if (events.isFetchingNextPage) return;
+    focusRowAt.current = loaded.length;
+    const result = await events.fetchNextPage();
+    // On failure focus stays on the button, next to the error, to try again.
+    if (result.isError) focusRowAt.current = null;
+  }
 
   // The Undo button that was pressed is gone once the list refreshes, so focus would fall to
   // <body>; the outcome message is the next sensible place.
@@ -414,6 +475,7 @@ function EventsSection({ accountId }: { accountId: number }) {
           canUndo={!USE_SAMPLE}
           undoingId={undoingId}
           onUndo={handleUndo}
+          bodyRef={bodyRef}
         />
         {events.isFetchNextPageError && (
           <p className="point-pilot-refresh" role="alert">
@@ -424,8 +486,8 @@ function EventsSection({ accountId }: { accountId: number }) {
           <button
             type="button"
             className="point-pilot-button point-pilot-load-more"
-            disabled={events.isFetchingNextPage}
-            onClick={() => events.fetchNextPage()}
+            aria-disabled={events.isFetchingNextPage}
+            onClick={loadMore}
           >
             {events.isFetchingNextPage ? "Loading more…" : "Load more events"}
           </button>

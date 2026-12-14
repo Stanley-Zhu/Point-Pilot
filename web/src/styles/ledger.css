@@ -64,12 +64,15 @@
   padding: 7px 16px;
   cursor: pointer;
 }
-.point-pilot-button:disabled { opacity: 0.6; cursor: default; }
+.point-pilot-button:disabled,
+.point-pilot-button[aria-disabled="true"] { opacity: 0.6; cursor: default; }
 .point-pilot-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .point-pilot-load-more { margin-top: 16px; }
 
 /* Events table */
 .point-pilot-ledger-table tbody th { font-weight: 400; white-space: nowrap; }
+/* Rows take focus only from Load more; show where reading continues. */
+.point-pilot-ledger-table tbody tr:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .point-pilot-num { text-align: right !important; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .point-pilot-detail { display: block; color: var(--muted); font-size: 0.8rem; }
 .point-pilot-badge {

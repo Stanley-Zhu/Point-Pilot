@@ -266,6 +266,37 @@ describe("LedgerPage", () => {
     expect(fetchMock).toHaveBeenCalledWith("/api/v1/accounts/1/events?limit=25&cursor=abc", expect.anything());
   });
 
+  it("moves focus to the first newly loaded row after Load more", async () => {
+    mockApi({
+      pages: {
+        "": { events: [createEvent({ id: 2, note: "First page" })], next_cursor: "abc" },
+        abc: { events: [createEvent({ id: 1, note: "Second page" })], next_cursor: null },
+      },
+    });
+    renderAt("/accounts/1");
+    const button = await screen.findByRole("button", { name: "Load more events" });
+    button.focus();
+
+    fireEvent.click(button);
+
+    const row = await rowFor("Second page");
+    await vi.waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it("keeps focus on Load more when the next page fails to load", async () => {
+    mockApi({
+      pages: { "": { events: [createEvent({ id: 2, note: "First page" })], next_cursor: "missing" } },
+    });
+    renderAt("/accounts/1");
+    const button = await screen.findByRole("button", { name: "Load more events" });
+    button.focus();
+
+    fireEvent.click(button);
+
+    expect(await screen.findByText(/Couldn't load more events/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Load more events" }));
+  });
+
   it("hides Load more on the last page", async () => {
     mockApi();
 
@@ -403,6 +434,29 @@ describe("LedgerPage add-event form", () => {
     expect(postCalls(fetchMock)).toHaveLength(0);
   });
 
+  it("moves focus to the points field when its value is invalid", async () => {
+    mockApi();
+    renderAt("/accounts/1");
+    await screen.findByRole("table");
+    fillForm({ kind: "burn", points: "-2500" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(/^Points/)));
+  });
+
+  it("moves focus to the date field when only the date is missing", async () => {
+    mockApi();
+    renderAt("/accounts/1");
+    await screen.findByRole("table");
+    fillForm({ points: "100" });
+    fireEvent.change(screen.getByLabelText("Date and time"), { target: { value: "" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Date and time")));
+  });
+
   it("shows the API's validation messages next to the form", async () => {
     mockApi({
       post: json(
@@ -447,6 +501,55 @@ describe("LedgerPage add-event form", () => {
     expect(await screen.findByText("Event added.")).toBeTruthy();
     expect(getCallsTo(fetchMock, "/api/v1/accounts/1/events").length).toBeGreaterThanOrEqual(2);
     expect(getCallsTo(fetchMock, "/api/v1/balances").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("moves focus to the cleared points field after adding an event", async () => {
+    mockApi({ post: json(createEvent(), 201) });
+    renderAt("/accounts/1");
+    await screen.findByRole("table");
+    fillForm({ points: "100" });
+    const submit = screen.getByRole("button", { name: "Add event" });
+    submit.focus();
+
+    fireEvent.click(submit);
+
+    await screen.findByText("Event added.");
+    await vi.waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText(/^Points/)));
+  });
+
+  it("keeps the submit button focusable while the event is being sent", async () => {
+    const fetchMock = mockApi();
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      init?.method === "POST"
+        ? new Promise<Response>(() => {})
+        : url === "/api/v1/balances"
+          ? json({ accounts: [createAccount()] })
+          : json({ events: [createEvent()], next_cursor: null })
+    );
+    renderAt("/accounts/1");
+    await screen.findByRole("table");
+    fillForm({ points: "100" });
+    const submit = screen.getByRole("button", { name: "Add event" });
+    submit.focus();
+
+    fireEvent.click(submit);
+
+    const sending = await screen.findByRole("button", { name: "Adding…" });
+    expect(sending.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(sending);
+  });
+
+  it("invalidates other accounts' cached events after adding an event", async () => {
+    mockApi({ post: json(createEvent(), 201) });
+    const { client } = renderAt("/accounts/1");
+    await screen.findByRole("table");
+    client.setQueryData(["events", 4], { pages: [], pageParams: [] });
+    fillForm({ points: "100" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+
+    await screen.findByText("Event added.");
+    expect(client.getQueryState(["events", 4])?.isInvalidated).toBe(true);
   });
 
   it("clears the points and note after adding an event", async () => {
@@ -518,6 +621,19 @@ describe("LedgerPage undo", () => {
     await screen.findByText("Undone. A reversal was added.");
     expect(getCallsTo(fetchMock, "/api/v1/accounts/1/events").length).toBeGreaterThanOrEqual(2);
     expect(getCallsTo(fetchMock, "/api/v1/balances").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("invalidates the other account's events after an undo, as a transfer has a leg there", async () => {
+    mockApi({ post: json({ reversals: [createEvent({ id: 2, kind: "reversal" })] }, 201) });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { client } = renderAt("/accounts/1");
+    await screen.findByRole("table");
+    client.setQueryData(["events", 4], { pages: [], pageParams: [] });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+
+    await screen.findByText("Undone. A reversal was added.");
+    expect(client.getQueryState(["events", 4])?.isInvalidated).toBe(true);
   });
 
   it("says the event was already undone on a 409", async () => {
