@@ -31,3 +31,5 @@ class Account(Base):
     member_ref: Mapped[str | None]
     status: Mapped[str] = mapped_column(server_default="active")
     expires_at: Mapped[date | None]
+    # Opened at the program, not entered here; no server default, so every writer must supply it.
+    opened_on: Mapped[date]

@@ -1,10 +1,11 @@
 """The /api/v1/balances route, called over HTTP through TestClient.
 
-There is no POST /api/v1/events yet, so tests write ledger events through the session directly.
+Tests write ledger events through the session directly, since the API can't record every kind
+(transfers, for one) and these tests are about the sum, not how events get in.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi.testclient import TestClient
@@ -21,7 +22,7 @@ def add_program(db: Session, name: str, kind: str = "hotel", **fields: object) -
 
 
 def add_account(db: Session, program: Program, **fields: object) -> Account:
-    account = Account(program_id=program.id, **fields)
+    account = Account(program_id=program.id, **{"opened_on": date(2020, 1, 1), **fields})
     db.add(account)
     db.flush()
     return account

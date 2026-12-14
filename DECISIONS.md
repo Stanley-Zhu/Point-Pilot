@@ -44,3 +44,41 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   uses `status <> 'closed'`, not `= 'active'`). Why: grey-area statuses such as a future
   `suspended` should also block opening a new account; only closing an account frees the
   program.
+- 2026-12-13: Accounts carry `opened_on`, the date opened at the program; existing accounts were
+  backfilled with 2026-12-13. Why: event dates are bounded by when the account existed; backfill
+  dates must be possible, which a "created in Point Pilot" timestamp would block.
+- 2026-12-13: An event's `occurred_at` must fall between its account's `opened_on` and now + 1
+  day, checked in the API (a shared function), not by a database trigger. Why: it's input
+  validation with no race to guard against, a 422 naming the field is clearer, and every writer
+  (routes, CSV import, email worker) is Python that can call the same check.
+- 2026-12-13: A reversal's `occurred_at` is when the reversal was made, not the original event's
+  time. Why: the original's date stays reachable through `reverses_event_id`, so nothing is lost,
+  and the ledger records when the correction actually happened.
+- 2026-12-13: Event lists are paginated: `{"events": [...], "next_cursor": ...}`, with a
+  client-set page size (default 25, max 100) and keyset paging on (`occurred_at`, `id`). Why: CSV
+  and email import will make histories long, adding an envelope later would break v1, and keyset
+  pages don't shift when new events arrive.
+- 2026-12-13: Undo reverses a whole operation (a single event, or every event of a transfer;
+  later a snapshot with its adjust) in one transaction, or nothing. Why: undoing one side of a
+  multi-event operation leaves the ledger inconsistent.
+- 2026-12-13: Every ledger write goes through `record_event()` in app/ledger.py, which applies
+  the ledger rules and never commits. Why: one place to enforce the rules, so no writer (routes,
+  transfers, CSV import, email worker) can skip one; callers commit so multi-event operations
+  are atomic.
+- 2026-12-13: `record_event()` checks every ledger rule (kind, source, sign, transfer group,
+  reversal target, points cap, dates) and raises `LedgerRuleError`; the existing database CHECKs
+  stay (see the CHECK constraints entry below). Why: writers that add many events and commit once (CSV import, email worker) get
+  a per-event error instead of an unattributable failure at commit, and the rules live in one
+  place. The Pydantic schema keeps its points cap and occurred_at range as a backup for API
+  input, sharing record_event's constants; record_event stays the authority.
+- 2026-12-13: `record_event()` validates its argument types with a strict internal Pydantic
+  model (`LedgerEventFields` in app/ledger.py) before the ledger rules. Why: one source of truth
+  for types, and a caller like CSV import gets every bad field in a row at once.
+- 2026-12-13: Event lists stay ordered by `occurred_at`; backdated imports landing behind a
+  client's cursor are left until a need arises (e.g. an insertion-ordered feed for sync or email
+  review).
+- 2026-12-13: The existing CHECK constraints stay; no new ones are added as a backup for API
+  rules. Only rules whose violation would break the schema (types, NOT NULL, keys, uniqueness,
+  values the driver can't read) belong in the database; every other rule lives in
+  `record_event()`. Why: CHECKs only see one row, and duplicating every rule in SQL grows harder
+  to keep in step as rules multiply.

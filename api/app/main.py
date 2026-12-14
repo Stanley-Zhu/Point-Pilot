@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, FastAPI
 
-from app.routes import accounts, balances, programs
+from app.routes import accounts, balances, ledger_events, programs
 
 # Everything, /health and the docs included, lives under one prefix and nothing stays at the
 # root. One dev-proxy rule then covers every API path, SPA pages such as /programs can never
@@ -22,6 +22,7 @@ app = FastAPI(
 api = APIRouter(prefix=API_PREFIX)
 api.include_router(programs.router)
 api.include_router(accounts.router)
+api.include_router(ledger_events.router)
 api.include_router(balances.router)
 
 

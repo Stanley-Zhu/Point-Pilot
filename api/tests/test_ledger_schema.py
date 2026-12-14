@@ -1,7 +1,7 @@
 """The ledger core tables, constraints, and grants, exercised as pointpilot_admin."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 import pytest
 from psycopg import errors
@@ -11,13 +11,15 @@ from sqlalchemy.orm import Session
 
 from app.models import Account, BalanceSnapshot, LedgerEvent, Program
 
+OPENED_ON = date(2020, 1, 1)
+
 
 @pytest.fixture
 def account(db: Session) -> Account:
     program = Program(name="Chase Ultimate Rewards", kind="bank", currency_name="UR points")
     db.add(program)
     db.flush()
-    account = Account(program_id=program.id, member_ref="1234")
+    account = Account(opened_on=OPENED_ON, program_id=program.id, member_ref="1234")
     db.add(account)
     db.flush()
     return account
@@ -68,12 +70,12 @@ def test_program_kind_must_be_known(db: Session) -> None:
 
 
 def test_member_ref_keeps_only_last_4(db: Session, account: Account) -> None:
-    full_number = Account(program_id=account.program_id, member_ref="123456789")
+    full_number = Account(opened_on=OPENED_ON, program_id=account.program_id, member_ref="123456789")
     assert_rejected(db, full_number, "ck_accounts_member_ref_last_4")
 
 
 def test_second_active_account_in_a_program_is_rejected(db: Session, account: Account) -> None:
-    second = Account(program_id=account.program_id)
+    second = Account(opened_on=OPENED_ON, program_id=account.program_id)
     assert_rejected(db, second, "uq_accounts_program_id_not_closed")
 
 
@@ -92,7 +94,7 @@ def test_closed_account_cannot_be_reactivated_beside_an_active_one(
 ) -> None:
     account.status = "closed"
     db.flush()
-    db.add(Account(program_id=account.program_id))
+    db.add(Account(opened_on=OPENED_ON, program_id=account.program_id))
     db.flush()
 
     # Rejoining means a new account, so the old one can't come back while the new one is active.
@@ -255,7 +257,7 @@ def test_transfer_moves_points_between_accounts(db: Session, account: Account) -
     hyatt = Program(name="World of Hyatt", kind="hotel", currency_name="points")
     db.add(hyatt)
     db.flush()
-    other = Account(program_id=hyatt.id, member_ref="5678")
+    other = Account(opened_on=OPENED_ON, program_id=hyatt.id, member_ref="5678")
     db.add(other)
     db.flush()
     group = uuid.uuid4()

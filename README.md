@@ -24,6 +24,7 @@ api/                 FastAPI app (pip project)
   app/models/        SQLAlchemy tables and views
   app/schemas/       Pydantic request/response shapes
   app/routes/        One router per resource
+  app/ledger.py      The ledger's one write path, record_event(), and the rules it applies
   db/changelog/      Liquibase changelog: one SQL changeset per schema change
   tests/             pytest suite, including a drift test (models vs. changelog)
   postman/           Postman collection for the current endpoints
@@ -113,12 +114,15 @@ Every path is under `/api/v1`, including `/health` and the docs; nothing is serv
 | `GET /api/v1/programs` | List the program catalog |
 | `POST /api/v1/programs` | Add a program (409 if the name already exists) |
 | `DELETE /api/v1/programs/{id}` | Delete a program that has no accounts |
-| `POST /api/v1/accounts` | Add a loyalty account to a program (409 if the program already has an open account, i.e. one that isn't closed) |
+| `POST /api/v1/accounts` | Add a loyalty account to a program, with `opened_on`, the date it opened at the program (defaults to today in UTC; 422 if before 1970 or later than tomorrow in UTC, so it is today somewhere; 409 if the program already has an open account, i.e. one that isn't closed) |
 | `GET /api/v1/accounts` | List every account, closed ones included, ordered by id |
 | `GET /api/v1/accounts/{id}` | One account's details (404 if it does not exist) |
+| `POST /api/v1/accounts/{id}/events` | Record a manual `earn`, `burn`, `expire` or `adjust` event; points must be positive for earn, negative for burn and expire, and non-zero for adjust (404 if the account does not exist, 422 for a bad kind or sign, points beyond ±10^12, or `occurred_at` before the account's `opened_on` began in any time zone (midnight UTC+14) or more than a day ahead) |
+| `GET /api/v1/accounts/{id}/events` | One page of the account's ledger events, newest `occurred_at` first: `{"events": [...], "next_cursor": ...}`. `?limit=` sets the page size (default 25, 1 to 100); pass `next_cursor` back as `?cursor=` for the next page, which is null on the last one (404 if the account does not exist, 422 for a bad limit or cursor) |
+| `POST /api/v1/accounts/{id}/events/{event_id}/reversal` | Undo the event's whole operation (the event alone, or every leg of its transfer, on whichever accounts) in one transaction, returning `{"reversals": [...]}` (404 if the event is not on that account, 409 if any event in the operation was already reversed, 422 if the event is itself a reversal) |
 | `GET /api/v1/balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |
 
-The rest of the Phase 1a endpoints (ledger, events, snapshots, CSV import) are planned.
+The rest of the Phase 1a endpoints (transfers, snapshots, CSV import) are planned.
 
 ## Roadmap
 
