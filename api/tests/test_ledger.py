@@ -653,7 +653,8 @@ def test_record_transfer_locks_the_source_account_before_reading_its_balance(
 
     transfer(db, other_account, account)
 
-    lock = next(i for i, sql in enumerate(statements) if "FOR UPDATE" in sql)
+    # NO KEY UPDATE, so event inserts' foreign key checks on the account don't wait for it.
+    lock = next(i for i, sql in enumerate(statements) if "FOR NO KEY UPDATE" in sql)
     balance = next(i for i, sql in enumerate(statements) if "account_balances" in sql)
     assert "FROM accounts" in statements[lock]
     assert lock < balance

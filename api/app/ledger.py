@@ -302,7 +302,10 @@ def record_transfer(
         transfer_group_id=group,
     )
     # Locked until the caller commits, so two transfers at once can't both spend one balance.
-    db.execute(select(Account.id).where(Account.id == from_account.id).with_for_update())
+    # NO KEY UPDATE, not UPDATE: the KEY SHARE that event inserts' foreign key checks take on
+    # accounts doesn't wait for it, so opposite transfers don't deadlock.
+    lock = select(Account.id).where(Account.id == from_account.id)
+    db.execute(lock.with_for_update(key_share=True))
     balance = balance_of(db, from_account)
     if balance < amounts.points_out:
         raise LedgerRuleError(
