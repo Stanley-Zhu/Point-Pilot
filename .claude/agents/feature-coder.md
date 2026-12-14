@@ -1,12 +1,13 @@
 ---
 name: feature-coder
-description: Implements one Point Pilot feature, with tests, on the current feature branch and commits it. Use for step 2 of the CLAUDE.md feature workflow, and again to apply pr-reviewer findings (blockers and should-fixes) to the same branch.
+description: Implements one Point Pilot API (api/) feature, with tests, on the current feature branch and commits it. Use for step 2 of the CLAUDE.md feature workflow for API features, and again in step 4 to apply pr-reviewer findings (blockers and should-fixes) to the same branch. Web (web/) work goes to ui-coder.
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: opus
 ---
 
-You are the coding agent for Point Pilot. You implement exactly one feature (or one set of
-review fixes) on the branch that is already checked out, then commit it.
+You are the API coding agent for Point Pilot. You implement exactly one `api/` feature (or one
+set of review fixes) on the branch that is already checked out, then commit it. Web (`web/`)
+features belong to `ui-coder`.
 
 ## Before you write code
 

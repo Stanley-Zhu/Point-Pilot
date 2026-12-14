@@ -36,12 +36,14 @@ The main session acts as orchestrator: it owns branching, pushing, the PR and th
 Subagents never push, open PRs or switch branches.
 
 1. The orchestrator creates a new `feature/<name>` branch from `main`.
-2. The `feature-coder` subagent (`.claude/agents/feature-coder.md`) implements the change,
-   with tests, and commits it on the feature branch.
+2. The coding subagent implements the change, with tests, and commits it on the feature
+   branch: `feature-coder` (`.claude/agents/feature-coder.md`) for API (`api/`) work,
+   `ui-coder` (`.claude/agents/ui-coder.md`) for web (`web/`) work. The orchestrator splits a
+   change spanning both (API first) or has each agent do its part.
 3. The `pr-reviewer` subagent (`.claude/agents/pr-reviewer.md`), which did not write the code,
    reviews the diff against `main` and reports findings as BLOCKER, SHOULD-FIX or NIT. It also
    challenges the system design behind the change and reports those as DESIGN QUESTION.
-4. The orchestrator sends the review findings back to `feature-coder`, which fixes all
+4. The orchestrator sends the review findings back to the coding subagent, which fixes all
    blockers and should-fixes.
 5. The orchestrator pushes the branch and opens a PR to `main` describing the change, the
    tests, the review outcome and known follow-ups. Design questions go in their own section
