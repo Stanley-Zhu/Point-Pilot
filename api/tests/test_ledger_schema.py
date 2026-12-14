@@ -1,4 +1,4 @@
-"""The ledger core tables, constraints, and grants, exercised as pointpilot_admin."""
+"""The ledger tables and transfer ratios: constraints and grants, exercised as pointpilot_admin."""
 
 import uuid
 from datetime import UTC, date, datetime
@@ -9,7 +9,7 @@ from sqlalchemy import Executable, delete, text, update
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from app.models import Account, BalanceSnapshot, LedgerEvent, Program
+from app.models import Account, BalanceSnapshot, LedgerEvent, Program, TransferRatio
 
 OPENED_ON = date(2020, 1, 1)
 
@@ -214,6 +214,30 @@ def test_app_role_cannot_change_history(db: Session, statement: Executable) -> N
         with db.begin_nested():
             db.execute(statement)
     assert isinstance(exc_info.value.orig, errors.InsufficientPrivilege)
+
+
+def test_app_role_cannot_delete_transfer_ratios(db: Session) -> None:
+    # Ratios are edited, never deleted, like accounts.
+    with pytest.raises(ProgrammingError) as exc_info:
+        with db.begin_nested():
+            db.execute(delete(TransferRatio))
+    assert isinstance(exc_info.value.orig, errors.InsufficientPrivilege)
+
+
+def test_app_role_can_edit_a_transfer_ratio(db: Session, account: Account) -> None:
+    hyatt = Program(name="World of Hyatt", kind="hotel", currency_name="points")
+    db.add(hyatt)
+    db.flush()
+    ratio = TransferRatio(
+        from_program_id=account.program_id, to_program_id=hyatt.id, from_units=1, to_units=1
+    )
+    db.add(ratio)
+    db.flush()
+
+    db.execute(update(TransferRatio).values(to_units=2))
+
+    db.refresh(ratio)
+    assert ratio.to_units == 2
 
 
 def balance_of(db: Session, account: Account) -> int:

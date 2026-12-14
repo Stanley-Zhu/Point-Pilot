@@ -1,20 +1,22 @@
-"""The ledger's write path and rules, shared by every writer: the API routes now, and later
-transfers, CSV import and the email worker.
+"""The ledger's write path and rules, shared by every writer: the API routes (events, transfers)
+now, and later CSV import and the email worker. Also the transfer-ratio rules transfers rely on.
 
-record_event() is the only way app code writes a ledger event, so no writer can skip a rule.
+record_event() is the only way app code writes a ledger event, so no writer can skip a rule;
+record_transfer() runs the same checks (_build_event) on both legs before adding either.
 Nothing here commits: callers commit, so several events form one transaction. Plain Python,
 not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipped row).
 """
 
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Account, LedgerEvent
+from app.models import Account, LedgerEvent, TransferRatio
+from app.models.views import account_balances
 
 # Mirrors ck_ledger_events_kind.
 LedgerEventKind = Literal[
@@ -38,6 +40,10 @@ FUTURE_SLACK = timedelta(days=1)
 EARLIEST_OCCURRED_AT = datetime(1970, 1, 1, tzinfo=UTC)
 # UTC+14 is the earliest time zone, so its midnight is the first instant any date can begin.
 EARLIEST_ZONE_OFFSET = timedelta(hours=14)
+# Real ratios are small numbers (1:1, 3:1, 5:4); the cap keeps units well inside BIGINT.
+MAX_RATIO_UNITS = 10**6
+# A transfer bonus of up to +1000%; real ones are rarely above +100%.
+MAX_BONUS_PERCENT = 1000
 
 
 class LedgerRuleError(ValueError):
@@ -116,6 +122,40 @@ def record_event(
     A broken rule raises LedgerRuleError before anything is added, so a writer that commits
     many events at once learns which one is bad.
     """
+    event = _build_event(
+        account,
+        kind=kind,
+        points=points,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        external_ref=external_ref,
+        transfer_group_id=transfer_group_id,
+        reverses_event_id=reverses_event_id,
+        snapshot_id=snapshot_id,
+    )
+    db.add(event)
+    return event
+
+
+def _build_event(
+    account: Account,
+    *,
+    kind: LedgerEventKind,
+    points: int,
+    occurred_at: datetime,
+    source: LedgerEventSource,
+    note: str | None = None,
+    external_ref: str | None = None,
+    transfer_group_id: uuid.UUID | None = None,
+    reverses_event_id: int | None = None,
+    snapshot_id: int | None = None,
+) -> LedgerEvent:
+    """record_event's checks and the event they allow, not yet in any session.
+
+    Takes no session, so it can't add or flush anything; a multi-event operation builds every
+    event first, then adds them all, and a broken rule leaves nothing behind.
+    """
     try:
         fields = LedgerEventFields(
             kind=kind,
@@ -133,9 +173,146 @@ def record_event(
     _check_points(fields.kind, fields.points)
     _check_links(fields.kind, fields.transfer_group_id, fields.reverses_event_id)
     validate_occurred_at(account, fields.occurred_at)
-    event = LedgerEvent(account_id=account.id, **fields.model_dump())
-    db.add(event)
-    return event
+    # No relationships on LedgerEvent, so nothing can cascade it into a session.
+    return LedgerEvent(account_id=account.id, **fields.model_dump())
+
+
+class TransferAmounts(BaseModel):
+    """record_transfer's amounts, checked for type before they are used. Internal."""
+
+    # Strict for the same reasons as LedgerEventFields; also, -True and -"5" must not slip through.
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    points_out: int
+    points_in: int
+    bonus_percent: int
+
+
+def validate_transfer_ratio(
+    from_program_id: int, to_program_id: int, from_units: int, to_units: int
+) -> None:
+    """A ratio links two different programs, with positive units on both sides."""
+    if from_program_id == to_program_id:
+        raise LedgerRuleError("to_program_id must be a different program from from_program_id.")
+    for name, units in (("from_units", from_units), ("to_units", to_units)):
+        if not 1 <= units <= MAX_RATIO_UNITS:
+            raise LedgerRuleError(f"{name} must be between 1 and {MAX_RATIO_UNITS}.")
+
+
+def expected_points_in(points_out: int, ratio: TransferRatio, bonus_percent: int) -> int:
+    # Rounded down, in integers only: programs don't award fractions of a point.
+    return (points_out * ratio.to_units * (100 + bonus_percent)) // (ratio.from_units * 100)
+
+
+def balance_of(db: Session, account: Account) -> int:
+    return db.scalar(
+        select(account_balances.c.points).where(account_balances.c.account_id == account.id)
+    ) or 0
+
+
+class RecordedTransfer(NamedTuple):
+    """record_transfer's result. The group id stays readable after a commit expires the legs."""
+
+    transfer_group_id: uuid.UUID
+    out_leg: LedgerEvent
+    in_leg: LedgerEvent
+
+
+def record_transfer(
+    db: Session,
+    from_account: Account,
+    to_account: Account,
+    *,
+    points_out: int,
+    points_in: int,
+    occurred_at: datetime,
+    source: LedgerEventSource,
+    note: str | None = None,
+    bonus_percent: int = 0,
+) -> RecordedTransfer:
+    """Add a transfer's two legs, out then in, sharing a new transfer_group_id. The caller commits.
+
+    Amounts are positive; the out leg is negated here. Both accounts must be active and on
+    different programs, the pair needs a transfer ratio, points_in must be exactly what that
+    ratio (plus bonus_percent) gives for points_out, and the source balance must cover
+    points_out. Raises LedgerRuleError with nothing added if any rule is broken.
+    """
+    try:
+        amounts = TransferAmounts(
+            points_out=points_out, points_in=points_in, bonus_percent=bonus_percent
+        )
+    except ValidationError as exc:
+        raise LedgerRuleError(_describe(exc)) from exc
+    if from_account.id == to_account.id:
+        raise LedgerRuleError("to_account_id must be a different account from from_account_id.")
+    # Checked here, not left to the event checks, so the message names the amount that is wrong.
+    for name, amount in (("points_out", amounts.points_out), ("points_in", amounts.points_in)):
+        if not 0 < amount <= MAX_POINTS:
+            raise LedgerRuleError(f"{name} must be between 1 and {MAX_POINTS}.")
+    if not 0 <= amounts.bonus_percent <= MAX_BONUS_PERCENT:
+        raise LedgerRuleError(f"bonus_percent must be between 0 and {MAX_BONUS_PERCENT}.")
+    # Before the status check: only one account per program can be open, so two on the same
+    # program means one is closed, and moving points within a program is the clearer mistake.
+    if from_account.program_id == to_account.program_id:
+        raise LedgerRuleError(
+            "to_account_id must be on a different program from from_account_id."
+        )
+    for name, account in (("from_account_id", from_account), ("to_account_id", to_account)):
+        if account.status != "active":
+            raise LedgerRuleError(
+                f"{name} must be an active account; account {account.id} is {account.status}."
+            )
+    ratio = db.scalar(
+        select(TransferRatio).where(
+            TransferRatio.from_program_id == from_account.program_id,
+            TransferRatio.to_program_id == to_account.program_id,
+        )
+    )
+    if ratio is None:
+        raise LedgerRuleError(
+            f"No transfer ratio from program {from_account.program_id} "
+            f"to program {to_account.program_id}."
+        )
+    expected = expected_points_in(amounts.points_out, ratio, amounts.bonus_percent)
+    if amounts.points_in != expected:
+        raise LedgerRuleError(
+            f"points_in must be {expected} for {amounts.points_out} points_out at "
+            f"{ratio.from_units}:{ratio.to_units} with a {amounts.bonus_percent}% bonus."
+        )
+
+    group = uuid.uuid4()
+    # Both legs are built, and so checked, before either is added: a failing in leg leaves
+    # nothing in the session for a later flush or commit to write.
+    out_leg = _build_event(
+        from_account,
+        kind="transfer_out",
+        points=-amounts.points_out,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        transfer_group_id=group,
+    )
+    in_leg = _build_event(
+        to_account,
+        kind="transfer_in",
+        points=amounts.points_in,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        transfer_group_id=group,
+    )
+    # Locked until the caller commits, so two transfers at once can't both spend one balance.
+    # NO KEY UPDATE, not UPDATE: the KEY SHARE that event inserts' foreign key checks take on
+    # accounts doesn't wait for it, so opposite transfers don't deadlock.
+    lock = select(Account.id).where(Account.id == from_account.id)
+    db.execute(lock.with_for_update(key_share=True))
+    balance = balance_of(db, from_account)
+    if balance < amounts.points_out:
+        raise LedgerRuleError(
+            f"points_out must not exceed account {from_account.id}'s balance, {balance}."
+        )
+    db.add_all([out_leg, in_leg])
+    return RecordedTransfer(group, out_leg, in_leg)
 
 
 def _describe(exc: ValidationError) -> str:
@@ -189,8 +366,10 @@ def reverse_operation(
 ) -> list[LedgerEvent]:
     """Add a reversal for every event in the event's operation. The caller commits.
 
-    Doesn't check for earlier reversals: the UNIQUE on reverses_event_id fails the commit,
-    which also catches two undos racing. `now` is the undo time; tests pass it to pin the clock.
+    Every reversal is built, and so checked, before any is added, so a broken rule on a later
+    one leaves nothing in the session. Doesn't check for earlier reversals: the UNIQUE on
+    reverses_event_id fails the commit, which also catches two undos racing. `now` is the
+    undo time; tests pass it to pin the clock.
     """
     if event.kind == "reversal":
         raise LedgerRuleError(
@@ -201,8 +380,7 @@ def reverse_operation(
     for original in operation_of(db, event):
         account = db.get_one(Account, original.account_id)
         reversals.append(
-            record_event(
-                db,
+            _build_event(
                 account,
                 kind="reversal",
                 points=-original.points,
@@ -213,4 +391,5 @@ def reverse_operation(
                 reverses_event_id=original.id,
             )
         )
+    db.add_all(reversals)
     return reversals

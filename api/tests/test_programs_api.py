@@ -2,6 +2,7 @@
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
@@ -84,4 +85,24 @@ def test_program_with_accounts_cannot_be_deleted(client: TestClient, db: Session
 
     assert response.status_code == 409
     # The failed delete rolled back, so the program is still there.
+    assert db.get(Program, program["id"]) is not None
+
+
+@pytest.mark.parametrize("side", ["from_program_id", "to_program_id"])
+def test_program_with_a_transfer_ratio_cannot_be_deleted(
+    client: TestClient, db: Session, side: str
+) -> None:
+    program = create(client)
+    other = create(client, name="Chase Ultimate Rewards", kind="bank")
+    other_side = "to_program_id" if side == "from_program_id" else "from_program_id"
+    body = {side: program["id"], other_side: other["id"], "from_units": 1, "to_units": 1}
+    ratio = client.post("/api/v1/transfer-ratios", json=body)
+    assert ratio.status_code == 201, ratio.text
+
+    response = client.delete(f"/api/v1/programs/{program['id']}")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        f"Program {program['id']} has transfer ratios, so it cannot be deleted."
+    )
     assert db.get(Program, program["id"]) is not None

@@ -24,7 +24,7 @@ api/                 FastAPI app (pip project)
   app/models/        SQLAlchemy tables and views
   app/schemas/       Pydantic request/response shapes
   app/routes/        One router per resource
-  app/ledger.py      The ledger's one write path, record_event(), and the rules it applies
+  app/ledger.py      The ledger's write path (record_event, record_transfer, reverse_operation) and its rules
   db/changelog/      Liquibase changelog: one SQL changeset per schema change
   tests/             pytest suite, including a drift test (models vs. changelog)
   postman/           Postman collection for the current endpoints
@@ -113,16 +113,20 @@ Every path is under `/api/v1`, including `/health` and the docs; nothing is serv
 | `GET /api/v1/health` | Smoke check; doesn't touch the database |
 | `GET /api/v1/programs` | List the program catalog |
 | `POST /api/v1/programs` | Add a program (409 if the name already exists) |
-| `DELETE /api/v1/programs/{id}` | Delete a program that has no accounts |
+| `DELETE /api/v1/programs/{id}` | Delete a program that has no accounts or transfer ratios (409 otherwise) |
 | `POST /api/v1/accounts` | Add a loyalty account to a program, with `opened_on`, the date it opened at the program (defaults to today in UTC; 422 if before 1970 or later than tomorrow in UTC, so it is today somewhere; 409 if the program already has an open account, i.e. one that isn't closed) |
 | `GET /api/v1/accounts` | List every account, closed ones included, ordered by id |
 | `GET /api/v1/accounts/{id}` | One account's details (404 if it does not exist) |
 | `POST /api/v1/accounts/{id}/events` | Record a manual `earn`, `burn`, `expire` or `adjust` event; points must be positive for earn, negative for burn and expire, and non-zero for adjust (404 if the account does not exist, 422 for a bad kind or sign, points beyond ±10^12, or `occurred_at` before the account's `opened_on` began in any time zone (midnight UTC+14) or more than a day ahead) |
 | `GET /api/v1/accounts/{id}/events` | One page of the account's ledger events, newest `occurred_at` first: `{"events": [...], "next_cursor": ...}`. `?limit=` sets the page size (default 25, 1 to 100); pass `next_cursor` back as `?cursor=` for the next page, which is null on the last one (404 if the account does not exist, 422 for a bad limit or cursor) |
 | `POST /api/v1/accounts/{id}/events/{event_id}/reversal` | Undo the event's whole operation (the event alone, or every leg of its transfer, on whichever accounts) in one transaction, returning `{"reversals": [...]}` (404 if the event is not on that account, 409 if any event in the operation was already reversed, 422 if the event is itself a reversal) |
+| `POST /api/v1/transfers` | Move points between two active accounts on different programs: a `transfer_out` on `from_account_id` and a `transfer_in` on `to_account_id`, sharing a `transfer_group_id` and `occurred_at`, returning `{"transfer_group_id": ..., "events": [out, in]}`. `points_out` and `points_in` are both positive; `points_in` must equal floor(`points_out` × the pair's transfer ratio × (100 + `bonus_percent`) / 100), with optional `bonus_percent` (0 to 1000, default 0); the source balance must cover `points_out`. Undo either leg's reversal to undo both (422 if either account does not exist or is closed, both are on the same program, the pair has no ratio, `points_in` doesn't match it, the balance is too low, an amount is not between 1 and 10^12, or `occurred_at` is outside the same window as an event's, for either account) |
+| `GET /api/v1/transfer-ratios` | List the transfer ratios, ordered by id: `from_units` of `from_program_id` buy `to_units` of `to_program_id` (3:1 is 3 and 1) |
+| `POST /api/v1/transfer-ratios` | Add the ratio for a program pair, one per direction (409 if the pair already has one; 422 if a program does not exist, both are the same program, or units are not between 1 and 10^6) |
+| `PUT /api/v1/transfer-ratios/{id}` | Replace a ratio's `from_units` and `to_units`; past transfers keep their amounts (404 if it does not exist, 422 for units not between 1 and 10^6) |
 | `GET /api/v1/balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |
 
-The rest of the Phase 1a endpoints (transfers, snapshots, CSV import) are planned.
+The rest of the Phase 1a endpoints (snapshots, CSV import) are planned.
 
 ## Roadmap
 
