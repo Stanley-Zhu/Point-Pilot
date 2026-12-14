@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { sampleBalances } from "./sampleBalances";
+import { sampleEvents, sampleEventsPage } from "./sampleEvents";
 import { samplePrograms } from "./samplePrograms";
 
 describe("sample data", () => {
@@ -24,5 +25,28 @@ describe("sample data", () => {
         program!.expiry_rule,
       ]);
     }
+  });
+
+  it("sums each sample account's events to its sample balance, as the API does", () => {
+    const { accounts } = sampleBalances();
+
+    for (const a of accounts) {
+      const sum = sampleEvents(a.account_id).reduce((total, e) => total + e.points, 0);
+      expect([a.account_id, sum]).toEqual([a.account_id, a.points]);
+    }
+  });
+
+  it("pages the sample events with a cursor until next_cursor is null", () => {
+    const first = sampleEventsPage(1, null, 25);
+
+    const second = sampleEventsPage(1, first.next_cursor, 25);
+
+    expect(first.events).toHaveLength(25);
+    expect(second.next_cursor).toBeNull();
+    expect([...first.events, ...second.events]).toEqual(sampleEvents(1));
+  });
+
+  it("reports an unknown sample account as not found", () => {
+    expect(() => sampleEventsPage(99, null, 25)).toThrow(/404/);
   });
 });

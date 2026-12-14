@@ -23,11 +23,67 @@ export function apiUrl(path: string, origin: string | undefined = import.meta.en
 /** The API's interactive docs, served by the API itself, not by the web app. */
 export const API_DOCS_URL: string = apiUrl("/docs");
 
-/** GET an API path such as "/programs" and parse the JSON body; throws on a non-2xx status. */
+/** A non-2xx response. `messages` holds the API's `detail`, so a page can show why. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly messages: string[];
+
+  constructor(status: number, path: string, messages: string[] = []) {
+    super(`Request failed (${status}) for ${path}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.messages = messages;
+  }
+}
+
+interface ValidationIssue {
+  loc?: unknown[];
+  msg?: unknown;
+}
+
+/**
+ * FastAPI's `detail` is a string for an HTTPException, or a list of issues for a request that
+ * fails validation. Each issue names its field (without the "body" prefix) so it reads on its own.
+ */
+export function detailMessages(detail: unknown): string[] {
+  if (typeof detail === "string") return [detail];
+  if (!Array.isArray(detail)) return [];
+  return detail.map((issue: ValidationIssue) => {
+    const msg = String(issue?.msg ?? "Invalid value.");
+    const field = (issue?.loc ?? []).filter((part) => part !== "body").join(".");
+    return field ? `${field}: ${msg}` : msg;
+  });
+}
+
+async function readError(res: Response, path: string): Promise<ApiError> {
+  let messages: string[] = [];
+  try {
+    messages = detailMessages(((await res.json()) as { detail?: unknown })?.detail);
+  } catch {
+    // Not JSON, such as a proxy's error page; the status alone has to do.
+  }
+  return new ApiError(res.status, path, messages);
+}
+
+/** GET an API path such as "/programs" and parse the JSON body; throws ApiError on a non-2xx status. */
 export async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(apiUrl(path), {
     headers: { Accept: "application/json" },
   });
-  if (!res.ok) throw new Error(`Request failed (${res.status}) for ${path}`);
+  if (!res.ok) throw await readError(res, path);
+  return (await res.json()) as T;
+}
+
+/** POST a JSON body (or none) to an API path; throws ApiError on a non-2xx status. */
+export async function postJson<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(apiUrl(path), {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!res.ok) throw await readError(res, path);
   return (await res.json()) as T;
 }

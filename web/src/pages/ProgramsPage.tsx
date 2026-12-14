@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import { API_DOCS_URL, USE_SAMPLE } from "../api/client";
 import { usePrograms, type ProgramRead } from "../api/programs";
 import { KIND_LABEL, expiryRuleText } from "../lib/programDisplay";
-import "../styles/programs.css";
+import "../styles/table.css";
 
 /* Requires a <QueryClientProvider> above it. */
 
