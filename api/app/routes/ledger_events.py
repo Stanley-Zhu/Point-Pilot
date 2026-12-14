@@ -122,12 +122,12 @@ def reverse_event(account_id: AccountId, event_id: EventId, db: DbSession) -> Re
             status.HTTP_404_NOT_FOUND, f"Event {event_id} not found on account {account_id}."
         )
 
-    # One try for both: autoflush can insert an earlier reversal while later legs are loaded.
+    # One try for both, so a rule error and the commit's unique violation each roll back.
     try:
         reversals = reverse_operation(db, original)
         db.commit()
     except LedgerRuleError as exc:
-        # Drop any reversals already added, so a later flush can't write half the operation.
+        # reverse_operation adds nothing on a rule error; rolled back anyway so the session is clean.
         db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except IntegrityError as exc:

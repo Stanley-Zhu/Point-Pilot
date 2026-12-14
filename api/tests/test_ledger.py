@@ -448,3 +448,32 @@ def test_record_transfer_whose_in_leg_fails_never_adds_the_out_leg(
         transfer(db, other_account, account)
 
     assert added == []
+
+
+def test_reverse_operation_whose_later_reversal_fails_adds_none(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    # An in leg past the points cap, which only a direct insert can write, fails its reversal
+    # after the out leg's reversal is built.
+    group = uuid.uuid4()
+    fields: dict[str, Any] = {
+        "occurred_at": datetime(2026, 11, 1, tzinfo=UTC),
+        "source": "manual",
+        "transfer_group_id": group,
+    }
+    out_leg = LedgerEvent(account_id=other_account.id, kind="transfer_out", points=-100, **fields)
+    in_leg = LedgerEvent(account_id=account.id, kind="transfer_in", points=2 * 10**12, **fields)
+    db.add_all([out_leg, in_leg])
+    db.flush()
+    added: list[object] = []
+
+    # Added at all, not just flushed: a pending reversal would be written by the next flush.
+    def track(_session: Session, obj: object) -> None:
+        added.append(obj)
+
+    listen(db, "transient_to_pending", track)
+
+    with pytest.raises(LedgerRuleError, match="points must be between"):
+        reverse_operation(db, out_leg)
+
+    assert added == []

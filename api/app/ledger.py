@@ -295,8 +295,10 @@ def reverse_operation(
 ) -> list[LedgerEvent]:
     """Add a reversal for every event in the event's operation. The caller commits.
 
-    Doesn't check for earlier reversals: the UNIQUE on reverses_event_id fails the commit,
-    which also catches two undos racing. `now` is the undo time; tests pass it to pin the clock.
+    Every reversal is built, and so checked, before any is added, so a broken rule on a later
+    one leaves nothing in the session. Doesn't check for earlier reversals: the UNIQUE on
+    reverses_event_id fails the commit, which also catches two undos racing. `now` is the
+    undo time; tests pass it to pin the clock.
     """
     if event.kind == "reversal":
         raise LedgerRuleError(
@@ -307,8 +309,7 @@ def reverse_operation(
     for original in operation_of(db, event):
         account = db.get_one(Account, original.account_id)
         reversals.append(
-            record_event(
-                db,
+            _build_event(
                 account,
                 kind="reversal",
                 points=-original.points,
@@ -319,4 +320,5 @@ def reverse_operation(
                 reverses_event_id=original.id,
             )
         )
+    db.add_all(reversals)
     return reversals
