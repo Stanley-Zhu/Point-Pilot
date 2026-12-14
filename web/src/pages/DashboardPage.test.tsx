@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountBalance } from "../api/balances";
 import DashboardPage from "./DashboardPage";
@@ -10,7 +11,10 @@ function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <DashboardPage />
+      {/* The cards link to ledger pages, which needs a router. */}
+      <MemoryRouter>
+        <DashboardPage />
+      </MemoryRouter>
     </QueryClientProvider>
   );
   return { client };
@@ -215,5 +219,14 @@ describe("DashboardPage", () => {
     renderPage();
 
     expect(await screen.findByText(/Negative balance/)).toBeTruthy();
+  });
+
+  it("links each card's program name to that account's ledger", async () => {
+    mockFetchJson({ accounts: [createAccount({ account_id: 7, program_name: "United MileagePlus" })] });
+
+    renderPage();
+
+    const link = await screen.findByRole("link", { name: "United MileagePlus" });
+    expect(link.getAttribute("href")).toBe("/accounts/7");
   });
 });

@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from "react";
+import { Link } from "react-router";
 import { useBalances, type AccountBalance } from "../api/balances";
 import { API_DOCS_URL, USE_SAMPLE } from "../api/client";
 import {
@@ -11,7 +12,7 @@ import {
 import { KIND_LABEL } from "../lib/programDisplay";
 import "../styles/dashboard.css";
 
-/* Requires a <QueryClientProvider> above it. */
+/* Requires a <QueryClientProvider> and a router above it. */
 
 // No points total: points may not be combinable across programs, so a sum across them
 // doesn't measure anything. Each account's points are on its own card.
@@ -34,7 +35,10 @@ function BalanceCard({ account }: { account: AccountBalance }) {
   return (
     <article className={`point-pilot-card${closed ? " point-pilot-card-closed" : ""}`}>
       <div className="point-pilot-top">
-        <span className="point-pilot-name">{account.program_name}</span>
+        {/* The name, not the whole card, is the link, so the card's other text stays selectable. */}
+        <Link to={`/accounts/${account.account_id}`} className="point-pilot-name">
+          {account.program_name}
+        </Link>
         <span className="point-pilot-kind">
           {KIND_LABEL[account.program_kind]}
           {closed && <span className="point-pilot-closed">Closed</span>}

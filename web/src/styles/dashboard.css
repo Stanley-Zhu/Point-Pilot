@@ -21,7 +21,8 @@
 .point-pilot-card-closed { color: var(--muted); }
 
 .point-pilot-top { display: flex; justify-content: space-between; gap: 8px; font-size: 0.9rem; }
-.point-pilot-name { font-weight: 500; }
+.point-pilot-name { font-weight: 500; color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.point-pilot-name:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .point-pilot-kind { color: var(--muted); display: flex; gap: 8px; }
 .point-pilot-closed {
   border: 1px solid var(--line);

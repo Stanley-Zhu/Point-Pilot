@@ -70,6 +70,12 @@ describe("routes", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Programs" })).toBeTruthy();
   });
 
+  it("renders an account's ledger at /accounts/:accountId", () => {
+    renderAt("/accounts/1");
+
+    expect(screen.getByRole("heading", { level: 1, name: "Account ledger" })).toBeTruthy();
+  });
+
   it("renders not found with a link home for an unknown path", () => {
     renderAt("/no-such-page");
 
