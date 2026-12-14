@@ -1,4 +1,4 @@
-"""app.ledger's write path, record_event and reverse_operation, called directly."""
+"""app.ledger's write path, record_event, record_transfer and reverse_operation, called directly."""
 
 import uuid
 from datetime import UTC, date, datetime
@@ -8,7 +8,13 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.ledger import LedgerRuleError, record_event, reverse_operation
+from app.ledger import (
+    LedgerRuleError,
+    RecordedTransfer,
+    record_event,
+    record_transfer,
+    reverse_operation,
+)
 from app.models import Account, LedgerEvent, Program
 
 
@@ -289,4 +295,134 @@ def test_every_bad_field_is_named_in_one_error(db: Session, account: Account) ->
         "points: Input should be a valid integer; "
         "occurred_at: Input should be a valid datetime; "
         "source: Input should be 'manual', 'csv', 'email' or 'reconciliation'."
+    )
+
+
+@pytest.fixture
+def other_account(db: Session) -> Account:
+    program = Program(name="Chase Ultimate Rewards", kind="bank", currency_name="points")
+    db.add(program)
+    db.flush()
+    account = Account(program_id=program.id, opened_on=date(2020, 1, 1))
+    db.add(account)
+    db.commit()
+    return account
+
+
+def transfer(
+    db: Session,
+    from_account: Account,
+    to_account: Account,
+    *,
+    # Any, so tests can pass amounts the int type would refuse.
+    points_out: Any = 3_000,
+    points_in: Any = 1_000,
+    occurred_at: datetime = datetime(2026, 11, 1, tzinfo=UTC),
+) -> RecordedTransfer:
+    """A valid 3:1 manual transfer; tests override only the fields they are checking."""
+    return record_transfer(
+        db,
+        from_account,
+        to_account,
+        points_out=points_out,
+        points_in=points_in,
+        occurred_at=occurred_at,
+        source="manual",
+        note="Hyatt award",
+    )
+
+
+def assert_transfer_rejected(
+    db: Session, from_account: Account, to_account: Account, match: str, **fields: Any
+) -> None:
+    """record_transfer raises LedgerRuleError and adds neither leg to the session."""
+    before = event_count(db)
+
+    with pytest.raises(LedgerRuleError, match=match):
+        transfer(db, from_account, to_account, **fields)
+
+    db.flush()
+    assert event_count(db) == before
+
+
+def test_record_transfer_adds_an_out_and_an_in_leg(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    recorded = transfer(db, other_account, account)
+
+    db.flush()
+
+    assert [(e.account_id, e.kind, e.points) for e in (recorded.out_leg, recorded.in_leg)] == [
+        (other_account.id, "transfer_out", -3_000),
+        (account.id, "transfer_in", 1_000),
+    ]
+
+
+def test_record_transfer_legs_share_the_group_time_source_and_note(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    recorded = transfer(db, other_account, account)
+
+    db.flush()
+
+    legs = (recorded.out_leg, recorded.in_leg)
+    assert {(e.transfer_group_id, e.occurred_at, e.source, e.note) for e in legs} == {
+        (recorded.transfer_group_id, datetime(2026, 11, 1, tzinfo=UTC), "manual", "Hyatt award")
+    }
+
+
+def test_record_transfer_does_not_commit(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    transfer(db, other_account, account)
+
+    db.rollback()
+
+    assert event_count(db) == 0
+
+
+def test_record_transfer_to_the_same_account_is_rejected(db: Session, account: Account) -> None:
+    assert_transfer_rejected(db, account, account, "must be a different account")
+
+
+@pytest.mark.parametrize("field", ["points_out", "points_in"])
+@pytest.mark.parametrize("points", [0, -1_000, 10**12 + 1])
+def test_record_transfer_amount_outside_1_to_the_cap_is_rejected(
+    db: Session, account: Account, other_account: Account, field: str, points: int
+) -> None:
+    assert_transfer_rejected(
+        db, other_account, account, f"{field} must be between 1 and", **{field: points}
+    )
+
+
+@pytest.mark.parametrize("field", ["points_out", "points_in"])
+@pytest.mark.parametrize("value", [True, 1.5, "500", None])
+def test_record_transfer_amount_of_the_wrong_type_is_rejected(
+    db: Session, account: Account, other_account: Account, field: str, value: Any
+) -> None:
+    assert_transfer_rejected(
+        db, other_account, account, f"{field}: Input should be a valid integer", **{field: value}
+    )
+
+
+@pytest.mark.parametrize("opened_late", ["from", "to"])
+def test_record_transfer_before_either_accounts_opened_on_adds_neither_leg(
+    db: Session, account: Account, other_account: Account, opened_late: str
+) -> None:
+    # With opened_late "to", the in leg fails after the out leg is already in the session.
+    late = account if opened_late == "from" else other_account
+    late.opened_on = date(2026, 12, 1)
+
+    assert_transfer_rejected(db, account, other_account, f"account {late.id}'s opened_on")
+
+
+def test_record_transfer_occurred_at_without_a_time_zone_is_rejected(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    assert_transfer_rejected(
+        db,
+        other_account,
+        account,
+        "occurred_at must include a time zone",
+        occurred_at=datetime(2026, 11, 1),
     )

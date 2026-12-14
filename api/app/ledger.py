@@ -1,5 +1,5 @@
-"""The ledger's write path and rules, shared by every writer: the API routes now, and later
-transfers, CSV import and the email worker.
+"""The ledger's write path and rules, shared by every writer: the API routes (events, transfers)
+now, and later CSV import and the email worker.
 
 record_event() is the only way app code writes a ledger event, so no writer can skip a rule.
 Nothing here commits: callers commit, so several events form one transaction. Plain Python,
@@ -8,7 +8,7 @@ not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipp
 
 import uuid
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
@@ -136,6 +136,82 @@ def record_event(
     event = LedgerEvent(account_id=account.id, **fields.model_dump())
     db.add(event)
     return event
+
+
+class TransferAmounts(BaseModel):
+    """record_transfer's amounts, checked for type before they are negated. Internal."""
+
+    # Strict for the same reasons as LedgerEventFields; also, -True and -"5" must not slip through.
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    points_out: int
+    points_in: int
+
+
+class RecordedTransfer(NamedTuple):
+    """record_transfer's result. The group id stays readable after a commit expires the legs."""
+
+    transfer_group_id: uuid.UUID
+    out_leg: LedgerEvent
+    in_leg: LedgerEvent
+
+
+def record_transfer(
+    db: Session,
+    from_account: Account,
+    to_account: Account,
+    *,
+    points_out: int,
+    points_in: int,
+    occurred_at: datetime,
+    source: LedgerEventSource,
+    note: str | None = None,
+) -> RecordedTransfer:
+    """Add a transfer's two legs, out then in, sharing a new transfer_group_id. The caller commits.
+
+    Amounts are positive; the out leg is negated here. They may differ, since programs
+    transfer at ratios (1:1, 3:1 and so on). A source balance going negative is not checked:
+    balances are entered by hand and may be incomplete. Raises LedgerRuleError with nothing
+    added if either leg breaks a rule.
+    """
+    try:
+        amounts = TransferAmounts(points_out=points_out, points_in=points_in)
+    except ValidationError as exc:
+        raise LedgerRuleError(_describe(exc)) from exc
+    if from_account.id == to_account.id:
+        raise LedgerRuleError("to_account_id must be a different account from from_account_id.")
+    # Checked here, not left to record_event, so the message names the amount that is wrong.
+    for name, amount in (("points_out", amounts.points_out), ("points_in", amounts.points_in)):
+        if not 0 < amount <= MAX_POINTS:
+            raise LedgerRuleError(f"{name} must be between 1 and {MAX_POINTS}.")
+
+    group = uuid.uuid4()
+    out_leg = record_event(
+        db,
+        from_account,
+        kind="transfer_out",
+        points=-amounts.points_out,
+        occurred_at=occurred_at,
+        source=source,
+        note=note,
+        transfer_group_id=group,
+    )
+    try:
+        in_leg = record_event(
+            db,
+            to_account,
+            kind="transfer_in",
+            points=amounts.points_in,
+            occurred_at=occurred_at,
+            source=source,
+            note=note,
+            transfer_group_id=group,
+        )
+    except LedgerRuleError:
+        # Never flushed (record_event runs no query), so expunging drops it without a trace.
+        db.expunge(out_leg)
+        raise
+    return RecordedTransfer(group, out_leg, in_leg)
 
 
 def _describe(exc: ValidationError) -> str:

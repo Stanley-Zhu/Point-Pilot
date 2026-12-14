@@ -57,7 +57,7 @@ def reverse(client: TestClient, account_id: int, event_id: int) -> list[dict[str
 def add_transfer(
     db: Session, from_id: int, to_id: int, points: int, in_points: int | None = None
 ) -> tuple[LedgerEvent, LedgerEvent]:
-    """Both legs, out then in. The API can't record transfers yet, so write them directly."""
+    """Both legs, out then in, written directly so tests can set legs the API would refuse."""
     group = uuid.uuid4()
     fields = {"occurred_at": datetime.now(UTC), "source": "manual", "transfer_group_id": group}
     out_leg = LedgerEvent(account_id=from_id, kind="transfer_out", points=-points, **fields)
