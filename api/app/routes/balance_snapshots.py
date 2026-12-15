@@ -1,0 +1,116 @@
+"""An account's balance snapshots: record the balance a program reports, and list them.
+
+Recording a snapshot also reconciles the ledger: if the ledger balance as of the snapshot's
+balance_as_of differs, app.ledger.record_snapshot writes one reconciliation adjust to close the
+gap. Snapshots are history, like events: there is no update or delete. Undoing the adjust goes
+through the events' reversal route and leaves the snapshot in place.
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Path, Query, status
+from sqlalchemy import Select, and_, select, tuple_
+
+from app.db import DbSession
+from app.ledger import LedgerRuleError, record_snapshot
+from app.models import Account, BalanceSnapshot, LedgerEvent
+from app.pagination import BIGINT_MAX, decode_cursor, encode_cursor
+from app.schemas.balance_snapshot import (
+    BalanceSnapshotCreate,
+    BalanceSnapshotPage,
+    BalanceSnapshotRead,
+    RecordedSnapshotRead,
+)
+from app.schemas.ledger_event import LedgerEventRead
+
+router = APIRouter(prefix="/accounts/{account_id}/snapshots", tags=["balance snapshots"])
+
+# ids are BIGINT. An id past its range would fail in Postgres as a 500, so reject it here as a 422.
+AccountId = Annotated[int, Path(ge=1, le=BIGINT_MAX)]
+
+
+def account_not_found(account_id: int) -> HTTPException:
+    return HTTPException(status.HTTP_404_NOT_FOUND, f"Account {account_id} not found.")
+
+
+def snapshots_of(account_id: int) -> Select:
+    """The account's snapshots, each with its adjust's id as adjust_event_id (null if none).
+
+    Only reconciliation adjusts carry a snapshot_id, and record_snapshot writes at most one per
+    snapshot, so the join never repeats a snapshot. It also matches on account_id, so Postgres
+    can use the account index on ledger_events instead of scanning the whole table.
+    """
+    return (
+        select(*BalanceSnapshot.__table__.columns, LedgerEvent.id.label("adjust_event_id"))
+        .outerjoin(
+            LedgerEvent,
+            and_(
+                LedgerEvent.account_id == BalanceSnapshot.account_id,
+                LedgerEvent.snapshot_id == BalanceSnapshot.id,
+            ),
+        )
+        .where(BalanceSnapshot.account_id == account_id)
+    )
+
+
+@router.get("")
+def list_snapshots(
+    account_id: AccountId,
+    db: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    cursor: str | None = None,
+) -> BalanceSnapshotPage:
+    """The account's snapshots, newest balance_as_of first; id breaks ties.
+
+    Keyset paging on (balance_as_of, id), the same envelope and cursor as the events list.
+    """
+    if db.get(Account, account_id) is None:
+        raise account_not_found(account_id)
+    after = decode_cursor(cursor) if cursor is not None else None
+    query = (
+        snapshots_of(account_id)
+        .order_by(BalanceSnapshot.balance_as_of.desc(), BalanceSnapshot.id.desc())
+        # One extra row says whether another page exists, without a COUNT.
+        .limit(limit + 1)
+    )
+    if after is not None:
+        query = query.where(tuple_(BalanceSnapshot.balance_as_of, BalanceSnapshot.id) < after)
+    rows = list(db.execute(query))
+    page = rows[:limit]
+    next_cursor = encode_cursor(page[-1].balance_as_of, page[-1].id) if len(rows) > limit else None
+    return BalanceSnapshotPage(
+        snapshots=[BalanceSnapshotRead.model_validate(row) for row in page],
+        next_cursor=next_cursor,
+    )
+
+
+@router.post("", status_code=status.HTTP_201_CREATED)
+def create_snapshot(
+    account_id: AccountId, body: BalanceSnapshotCreate, db: DbSession
+) -> RecordedSnapshotRead:
+    """Record the balance a program reports, with a reconciliation adjust if the ledger differs.
+
+    The snapshot and its adjust are committed together, or neither. Closed accounts accept
+    snapshots too, as they accept events, so a closing statement can still correct the ledger.
+    """
+    # Loaded, not left to the foreign key, since the rules need the account's opened_on.
+    # Accounts are never deleted (no grant), so it can't vanish before the insert.
+    account = db.get(Account, account_id)
+    if account is None:
+        raise account_not_found(account_id)
+    try:
+        recorded = record_snapshot(db, account, source="manual", **body.model_dump())
+    except LedgerRuleError as exc:
+        # Releases the account row's lock, if record_snapshot took it.
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    db.commit()
+    snapshot = db.execute(
+        snapshots_of(account_id).where(BalanceSnapshot.id == recorded.snapshot.id)
+    ).one()
+    adjust = recorded.adjust
+    return RecordedSnapshotRead(
+        snapshot=BalanceSnapshotRead.model_validate(snapshot),
+        ledger_points=recorded.ledger_points,
+        adjust=LedgerEventRead.model_validate(adjust) if adjust is not None else None,
+    )

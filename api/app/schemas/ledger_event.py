@@ -1,6 +1,7 @@
 """Ledger event request and response shapes."""
 
 import uuid
+from collections.abc import Callable
 from datetime import datetime
 from typing import Annotated, Literal
 
@@ -18,18 +19,23 @@ from app.ledger import (
 ManualEventKind = Literal["earn", "burn", "expire", "adjust"]
 
 
-def _occurred_at_in_range(value: datetime) -> datetime:
-    # Compared as aware datetimes, not converted: astimezone(UTC) overflows near year 1 or 9999.
-    if value < EARLIEST_OCCURRED_AT:
-        raise ValueError("occurred_at must not be before 1970-01-01T00:00:00Z.")
-    if value > latest_occurred_at():
-        raise ValueError("occurred_at must not be more than a day in the future.")
-    return value
+def ledger_time_in_range(field: str) -> Callable[[datetime], datetime]:
+    """A validator for a time that dates ledger events; `field` names it in the error."""
+
+    def check(value: datetime) -> datetime:
+        # Compared as aware datetimes, not converted: astimezone(UTC) overflows near year 1 or 9999.
+        if value < EARLIEST_OCCURRED_AT:
+            raise ValueError(f"{field} must not be before 1970-01-01T00:00:00Z.")
+        if value > latest_occurred_at():
+            raise ValueError(f"{field} must not be more than a day in the future.")
+        return value
+
+    return check
 
 
 # Aware only: a naive time would silently take the database session's time zone. Shared by
 # every request body that dates ledger events.
-OccurredAt = Annotated[AwareDatetime, AfterValidator(_occurred_at_in_range)]
+OccurredAt = Annotated[AwareDatetime, AfterValidator(ledger_time_in_range("occurred_at"))]
 
 
 # The points cap, occurred_at range and AwareDatetime back up API input; record_event is the authority.
