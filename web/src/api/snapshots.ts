@@ -20,6 +20,9 @@ export interface BalanceSnapshotRead {
   /** The reconciliation adjust this snapshot wrote, or null if the ledger already agreed. Stays
    * set if the adjust is later undone; the reversal is in the account's events. */
   adjust_event_id: number | null;
+  /** True once the adjust has been undone (the snapshot itself stays); false when there is no
+   * adjust or it is still in force. */
+  adjust_reversed: boolean;
 }
 
 export interface BalanceSnapshotPage {

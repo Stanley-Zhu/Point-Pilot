@@ -105,6 +105,7 @@ def test_create_returns_the_snapshot_with_every_column(client: TestClient) -> No
             "source": "manual",
             "external_ref": "stmt-2026-12",
             "adjust_event_id": None,
+            "adjust_reversed": False,
         },
         "ledger_points": 5_000,
         "adjust": None,
@@ -589,7 +590,83 @@ def test_undoing_the_adjust_keeps_the_snapshot(client: TestClient) -> None:
 
     reverse(client, account_id, recorded["adjust"]["id"])
 
-    assert list_page(client, account_id)["snapshots"] == [recorded["snapshot"]]
+    page = list_page(client, account_id)
+
+    assert [s["id"] for s in page["snapshots"]] == [recorded["snapshot"]["id"]]
+
+
+def test_in_step_snapshot_is_not_adjust_reversed(client: TestClient) -> None:
+    account_id = create_account(client)
+
+    recorded = create_snapshot(client, account_id, 0)
+
+    assert recorded["snapshot"]["adjust_reversed"] is False
+
+
+def test_snapshot_with_a_live_adjust_is_not_adjust_reversed(client: TestClient) -> None:
+    account_id = create_account(client)
+
+    recorded = create_snapshot(client, account_id, 1_000)
+
+    assert recorded["snapshot"]["adjust_reversed"] is False
+
+
+def test_live_adjust_is_listed_as_not_reversed(client: TestClient) -> None:
+    account_id = create_account(client)
+    create_snapshot(client, account_id, 1_000)
+
+    page = list_page(client, account_id)
+
+    assert page["snapshots"][0]["adjust_reversed"] is False
+
+
+def test_undoing_the_adjust_lists_the_snapshot_as_adjust_reversed(client: TestClient) -> None:
+    account_id = create_account(client)
+    recorded = create_snapshot(client, account_id, 1_000)
+    reverse(client, account_id, recorded["adjust"]["id"])
+
+    page = list_page(client, account_id)
+
+    assert page["snapshots"] == [{**recorded["snapshot"], "adjust_reversed": True}]
+
+
+def test_new_snapshot_after_an_undone_adjust_is_not_adjust_reversed(client: TestClient) -> None:
+    account_id = create_account(client)
+    first = create_snapshot(client, account_id, 1_000)
+    reverse(client, account_id, first["adjust"]["id"])
+
+    again = create_snapshot(client, account_id, 1_000)
+
+    assert again["snapshot"]["adjust_reversed"] is False
+
+
+def test_paging_is_correct_with_reversed_adjusts_mixed_in(client: TestClient) -> None:
+    account_id = create_account(client)
+    # A gap on every snapshot (each 1_000 above the last), so each writes an adjust; every other
+    # adjust is undone.
+    recorded = [
+        create_snapshot(
+            client, account_id, 1_000 * (day + 1), balance_as_of=f"2026-11-0{day + 1}T00:00:00Z"
+        )
+        for day in range(7)
+    ]
+    for undone in recorded[::2]:
+        reverse(client, account_id, undone["adjust"]["id"])
+    expected = [(r["snapshot"]["id"], i % 2 == 0) for i, r in enumerate(recorded)][::-1]
+    seen: list[tuple[int, bool]] = []
+    cursor = None
+
+    while True:
+        params: dict[str, str | int] = {"limit": 3}
+        if cursor is not None:
+            params["cursor"] = cursor
+        page = list_page(client, account_id, **params)
+        seen += [(s["id"], s["adjust_reversed"]) for s in page["snapshots"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+
+    assert seen == expected
 
 
 def test_undoing_the_adjust_twice_is_a_conflict(client: TestClient) -> None:

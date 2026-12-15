@@ -34,6 +34,9 @@ class BalanceSnapshotRead(BaseModel):
     # The reconciliation adjust this snapshot wrote, or null if the ledger already agreed. It
     # stays set if the adjust is later undone; the reversal is in the account's events.
     adjust_event_id: int | None
+    # True once the adjust has been undone (the snapshot itself stays); false when there is no
+    # adjust or it is still in force. Derived from the ledger, not stored.
+    adjust_reversed: bool
 
 
 class RecordedSnapshotRead(BaseModel):

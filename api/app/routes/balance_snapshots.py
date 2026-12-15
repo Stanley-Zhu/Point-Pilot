@@ -3,7 +3,7 @@
 Recording a snapshot also reconciles the ledger: if the ledger balance as of the snapshot's
 balance_as_of differs, app.ledger.record_snapshot writes one reconciliation adjust to close the
 gap. Snapshots are history, like events: there is no update or delete. Undoing the adjust goes
-through the events' reversal route and leaves the snapshot in place.
+through the events' reversal route and leaves the snapshot in place, with adjust_reversed true.
 """
 
 from typing import Annotated
@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Path, Query, status
 from psycopg import errors
 from sqlalchemy import Select, and_, select, tuple_
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import aliased
 
 from app.db import DbSession
 from app.ledger import LedgerRuleError, record_snapshot
@@ -36,14 +37,24 @@ def account_not_found(account_id: int) -> HTTPException:
 
 
 def snapshots_of(account_id: int) -> Select:
-    """The account's snapshots, each with its adjust's id as adjust_event_id (null if none).
+    """The account's snapshots, each with its adjust's id as adjust_event_id (null if none) and
+    adjust_reversed (whether that adjust has been undone).
 
     Only reconciliation adjusts carry a snapshot_id, and uq_ledger_events_snapshot_id allows at
-    most one per snapshot, so the join never repeats a snapshot. It also matches on account_id, so Postgres
-    can use the account index on ledger_events instead of scanning the whole table.
+    most one per snapshot, so the first join never repeats a snapshot. It also matches on
+    account_id, so Postgres can use the account index on ledger_events instead of scanning the
+    whole table. The second join finds the adjust's reversal; uq_ledger_events_reverses_event_id
+    allows at most one per event, so it can't repeat a snapshot either, and keyset paging, which
+    assumes one row per snapshot, stays correct.
     """
+    # Aliased, since both joins are to ledger_events.
+    reversal = aliased(LedgerEvent)
     return (
-        select(*BalanceSnapshot.__table__.columns, LedgerEvent.id.label("adjust_event_id"))
+        select(
+            *BalanceSnapshot.__table__.columns,
+            LedgerEvent.id.label("adjust_event_id"),
+            reversal.id.is_not(None).label("adjust_reversed"),
+        )
         .outerjoin(
             LedgerEvent,
             and_(
@@ -51,6 +62,7 @@ def snapshots_of(account_id: int) -> Select:
                 LedgerEvent.snapshot_id == BalanceSnapshot.id,
             ),
         )
+        .outerjoin(reversal, reversal.reverses_event_id == LedgerEvent.id)
         .where(BalanceSnapshot.account_id == account_id)
     )
 
