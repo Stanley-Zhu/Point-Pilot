@@ -94,3 +94,11 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   with no ratio can't transfer. Why: catches mistyped amounts; past transfers keep their
   recorded amounts, so editing a ratio never rewrites history; the bonus field lets transfer
   bonuses be recorded exactly.
+- 2026-12-15: Undoing a snapshot's reconciliation adjust reverses only the adjust; the snapshot
+  stays, and the API reports `adjust_reversed: true` on it. This supersedes the "later a
+  snapshot with its adjust" part of the 2026-12-13 undo entry. Why: a snapshot records what the
+  program reported, which stays true after a correction is undone, and the flag lets the UI and
+  later reconciliation alerts see that the ledger and that snapshot disagree again.
+- 2026-12-15: Snapshot `external_ref` has no uniqueness rule yet; add one (likely
+  `(account_id, source, external_ref)`) before Phase 1b email ingestion. Why: manual snapshots
+  don't need it, and the right key depends on how the email worker dedupes.
