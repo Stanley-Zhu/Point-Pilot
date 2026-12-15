@@ -1,8 +1,11 @@
-"""The ledger's write path and rules, shared by every writer: the API routes (events, transfers)
-now, and later CSV import and the email worker. Also the transfer-ratio rules transfers rely on.
+"""The ledger's write path and rules, shared by every writer: the API routes (events, transfers,
+snapshots) now, and later CSV import and the email worker. Also the transfer-ratio rules
+transfers rely on.
 
 record_event() is the only way app code writes a ledger event, so no writer can skip a rule;
-record_transfer() runs the same checks (_build_event) on both legs before adding either.
+record_transfer() runs the same checks (_build_event) on both legs before adding either, and
+record_snapshot() runs them on the reconciliation adjust it writes when a snapshot disagrees
+with the ledger.
 Nothing here commits: callers commit, so several events form one transaction. Plain Python,
 not HTTP: callers translate LedgerRuleError into their own error (a 422, a skipped row).
 """
@@ -12,10 +15,10 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, aliased
 
-from app.models import Account, LedgerEvent, TransferRatio
+from app.models import Account, BalanceSnapshot, LedgerEvent, TransferRatio
 from app.models.views import account_balances
 
 # Mirrors ck_ledger_events_kind.
@@ -24,6 +27,8 @@ LedgerEventKind = Literal[
 ]
 # Mirrors ck_ledger_events_source.
 LedgerEventSource = Literal["manual", "csv", "email", "reconciliation"]
+# Mirrors ck_balance_snapshots_source.
+SnapshotSource = Literal["manual", "email"]
 
 TRANSFER_KINDS = ("transfer_in", "transfer_out")
 # Mirrors ck_ledger_events_sign_matches_kind.
@@ -88,19 +93,24 @@ def earliest_occurred_at(opened_on: date) -> datetime:
     return datetime.combine(opened_on, time.min, tzinfo=UTC) - EARLIEST_ZONE_OFFSET
 
 
-def validate_occurred_at(account: Account, occurred_at: datetime) -> None:
-    """occurred_at must fall between the account's opened_on and now + 1 day."""
+def validate_occurred_at(
+    account: Account, occurred_at: datetime, field: str = "occurred_at"
+) -> None:
+    """occurred_at must fall between the account's opened_on and now + 1 day.
+
+    `field` names the value in the error, since a snapshot's balance_as_of follows the same rule.
+    """
     # Checked first: comparing a naive datetime with an aware one raises TypeError.
     if occurred_at.tzinfo is None or occurred_at.utcoffset() is None:
-        raise LedgerRuleError("occurred_at must include a time zone.")
+        raise LedgerRuleError(f"{field} must include a time zone.")
     # opened_on has no time zone, so it counts from the start of that day in UTC+14, the earliest.
     if occurred_at < earliest_occurred_at(account.opened_on):
         raise LedgerRuleError(
-            f"occurred_at must not be before account {account.id}'s opened_on, "
+            f"{field} must not be before account {account.id}'s opened_on, "
             f"{account.opened_on.isoformat()}."
         )
     if occurred_at > latest_occurred_at():
-        raise LedgerRuleError("occurred_at must not be more than a day in the future.")
+        raise LedgerRuleError(f"{field} must not be more than a day in the future.")
 
 
 def record_event(
@@ -171,7 +181,13 @@ def _build_event(
     except ValidationError as exc:
         raise LedgerRuleError(_describe(exc)) from exc
     _check_points(fields.kind, fields.points)
-    _check_links(fields.kind, fields.transfer_group_id, fields.reverses_event_id)
+    _check_links(
+        fields.kind,
+        fields.source,
+        fields.transfer_group_id,
+        fields.reverses_event_id,
+        fields.snapshot_id,
+    )
     validate_occurred_at(account, fields.occurred_at)
     # No relationships on LedgerEvent, so nothing can cascade it into a session.
     return LedgerEvent(account_id=account.id, **fields.model_dump())
@@ -302,10 +318,7 @@ def record_transfer(
         transfer_group_id=group,
     )
     # Locked until the caller commits, so two transfers at once can't both spend one balance.
-    # NO KEY UPDATE, not UPDATE: the KEY SHARE that event inserts' foreign key checks take on
-    # accounts doesn't wait for it, so opposite transfers don't deadlock.
-    lock = select(Account.id).where(Account.id == from_account.id)
-    db.execute(lock.with_for_update(key_share=True))
+    _lock_account(db, from_account)
     balance = balance_of(db, from_account)
     if balance < amounts.points_out:
         raise LedgerRuleError(
@@ -313,6 +326,148 @@ def record_transfer(
         )
     db.add_all([out_leg, in_leg])
     return RecordedTransfer(group, out_leg, in_leg)
+
+
+def _lock_account(db: Session, account: Account) -> None:
+    """Lock the account's row until the caller commits, before reading a balance to act on.
+
+    Transfers and snapshots take it, so two of them on one account run one after the other.
+    NO KEY UPDATE, not UPDATE: the KEY SHARE that event inserts' foreign key checks take on
+    accounts doesn't wait for it, so opposite transfers don't deadlock.
+    """
+    lock = select(Account.id).where(Account.id == account.id)
+    db.execute(lock.with_for_update(key_share=True))
+
+
+class SnapshotFields(BaseModel):
+    """record_snapshot's values, checked for type before they are used. Internal."""
+
+    # Strict for the same reasons as LedgerEventFields.
+    model_config = ConfigDict(strict=True, frozen=True)
+
+    points: int
+    # Its time zone is checked by validate_occurred_at, with the other date rules.
+    balance_as_of: datetime
+    source: SnapshotSource
+    external_ref: str | None
+
+
+class RecordedSnapshot(NamedTuple):
+    """record_snapshot's result: the snapshot, the ledger balance it was compared with, and the
+    reconciliation adjust that closed the gap, or None when the two already agreed."""
+
+    snapshot: BalanceSnapshot
+    ledger_points: int
+    adjust: LedgerEvent | None
+
+
+def balance_at(db: Session, account: Account, as_of: datetime) -> int:
+    """The account's ledger balance at as_of: every event that occurred at or before it, except
+    undone ones.
+
+    An undone event and its reversal are both left out, so the event counts as never having
+    happened at any as_of. Counting them by occurred_at instead would be wrong: a reversal is
+    dated when it was made, so a backdated snapshot would count the undone event but not its
+    reversal, and reconcile against points that were never there.
+    Pending events in the session are flushed first (autoflush), so a bulk writer's earlier,
+    uncommitted events count.
+    """
+    # Aliased, so SQLAlchemy doesn't correlate the subquery with the outer ledger_events.
+    reversal = aliased(LedgerEvent)
+    undone_ids = select(reversal.reverses_event_id).where(
+        reversal.account_id == account.id, reversal.reverses_event_id.is_not(None)
+    )
+    total = db.scalar(
+        select(func.coalesce(func.sum(LedgerEvent.points), 0)).where(
+            LedgerEvent.account_id == account.id,
+            LedgerEvent.occurred_at <= as_of,
+            # Every reversal undoes an event, so this leaves out every reversal.
+            LedgerEvent.reverses_event_id.is_(None),
+            LedgerEvent.id.not_in(undone_ids),
+        )
+    )
+    # SUM of BIGINT is NUMERIC, which psycopg reads as a Decimal.
+    return int(total or 0)
+
+
+def record_snapshot(
+    db: Session,
+    account: Account,
+    *,
+    points: int,
+    balance_as_of: datetime,
+    source: SnapshotSource,
+    external_ref: str | None = None,
+) -> RecordedSnapshot:
+    """Add the balance a program reported, and reconcile the ledger with it. The caller commits.
+
+    The snapshot is compared with the ledger balance as of balance_as_of (events that occurred
+    at or before it, leaving out undone events and their reversals). If they differ, one adjust
+    event with source 'reconciliation', dated balance_as_of and linked by snapshot_id, closes the
+    gap, so the ledger agrees with the program from then on. Recording an identical snapshot
+    again still adds a second snapshot row, but writes no second adjust as long as no event has
+    since landed at or before balance_as_of (one that has is a new gap, and is adjusted).
+
+    balance_as_of must not be earlier than the account's latest snapshot's (equal is allowed):
+    an older snapshot's adjust would be dated before the newer one's, and the newer adjust,
+    computed without it, would still stand, so the gap would be counted twice.
+
+    balance_as_of follows an event's occurred_at rule, since it dates the adjust. Closed accounts
+    are allowed, like manual events: a closing statement can still correct the ledger. Raises
+    LedgerRuleError with nothing added if any rule is broken.
+    """
+    try:
+        fields = SnapshotFields(
+            points=points, balance_as_of=balance_as_of, source=source, external_ref=external_ref
+        )
+    except ValidationError as exc:
+        raise LedgerRuleError(_describe(exc)) from exc
+    # A program never reports a negative balance (ck_balance_snapshots_points_not_negative).
+    if not 0 <= fields.points <= MAX_POINTS:
+        raise LedgerRuleError(f"points must be between 0 and {MAX_POINTS}.")
+    validate_occurred_at(account, fields.balance_as_of, "balance_as_of")
+
+    # Locked before the balance is read, so two snapshots at once can't both see the same gap and
+    # adjust it twice, and a transfer can't spend points the adjust is about to take away.
+    _lock_account(db, account)
+    # Read under the lock, so a newer snapshot can't be committed between this check and the adjust.
+    latest = db.scalar(
+        select(func.max(BalanceSnapshot.balance_as_of)).where(
+            BalanceSnapshot.account_id == account.id
+        )
+    )
+    if latest is not None and fields.balance_as_of < latest:
+        raise LedgerRuleError(
+            f"balance_as_of must not be before account {account.id}'s latest snapshot, "
+            f"as of {latest.isoformat()}."
+        )
+    ledger_points = balance_at(db, account, fields.balance_as_of)
+    gap = fields.points - ledger_points
+    # Checked before the snapshot is added, with every other rule the adjust could break (its
+    # kind, source, links and date are fixed or checked above), so _build_event can't fail
+    # after the snapshot is flushed and leave it behind without its adjust.
+    if abs(gap) > MAX_POINTS:
+        raise LedgerRuleError(
+            f"points differs from account {account.id}'s ledger balance as of balance_as_of, "
+            f"{ledger_points}, by more than {MAX_POINTS}."
+        )
+
+    snapshot = BalanceSnapshot(account_id=account.id, **fields.model_dump())
+    db.add(snapshot)
+    if gap == 0:
+        return RecordedSnapshot(snapshot, ledger_points, None)
+    # Flushed for its id, which the adjust records as snapshot_id.
+    db.flush()
+    adjust = _build_event(
+        account,
+        kind="adjust",
+        points=gap,
+        occurred_at=fields.balance_as_of,
+        source="reconciliation",
+        snapshot_id=snapshot.id,
+    )
+    db.add(adjust)
+    return RecordedSnapshot(snapshot, ledger_points, adjust)
 
 
 def _describe(exc: ValidationError) -> str:
@@ -332,7 +487,11 @@ def _check_points(kind: str, points: int) -> None:
 
 
 def _check_links(
-    kind: str, transfer_group_id: uuid.UUID | None, reverses_event_id: int | None
+    kind: str,
+    source: str,
+    transfer_group_id: uuid.UUID | None,
+    reverses_event_id: int | None,
+    snapshot_id: int | None,
 ) -> None:
     # Mirrors ck_ledger_events_transfer_has_group, and also keeps other kinds (a reversal,
     # say) out of a transfer's group, which undo treats as one operation.
@@ -345,6 +504,14 @@ def _check_links(
         raise LedgerRuleError(
             "reverses_event_id must be set on reversal events, and only on them."
         )
+    # A reconciliation event is the adjust that brings the ledger in line with one snapshot, so
+    # it must say which (the snapshot list and undo rely on it), and nothing else may claim one.
+    if (source == "reconciliation") != (snapshot_id is not None):
+        raise LedgerRuleError(
+            "snapshot_id must be set on reconciliation events, and only on them."
+        )
+    if source == "reconciliation" and kind != "adjust":
+        raise LedgerRuleError("reconciliation events must be adjust events.")
 
 
 def operation_of(db: Session, event: LedgerEvent) -> list[LedgerEvent]:
@@ -357,7 +524,10 @@ def operation_of(db: Session, event: LedgerEvent) -> list[LedgerEvent]:
                 .order_by(LedgerEvent.id)
             )
         )
-    # Later: a reconciliation adjust and its snapshot (snapshot_id) form an operation too.
+    # A reconciliation adjust (snapshot_id set) is an operation of its own. Its snapshot stays:
+    # it is a record of what the program reported, not a ledger event, so there is nothing to
+    # reverse. Undoing the adjust leaves the ledger out of step with that snapshot again, until
+    # the next snapshot reconciles it.
     return [event]
 
 

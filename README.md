@@ -24,10 +24,10 @@ api/                 FastAPI app (pip project)
   app/models/        SQLAlchemy tables and views
   app/schemas/       Pydantic request/response shapes
   app/routes/        One router per resource
-  app/ledger.py      The ledger's write path (record_event, record_transfer, reverse_operation) and its rules
+  app/ledger.py      The ledger's write path (record_event, record_transfer, record_snapshot, reverse_operation) and its rules
+  app/pagination.py  Keyset cursors shared by the paginated lists
   db/changelog/      Liquibase changelog: one SQL changeset per schema change
   tests/             pytest suite, including a drift test (models vs. changelog)
-  postman/           Postman collection for the current endpoints
 web/                 React + Vite frontend
 docker/              Postgres init script (roles and databases), Liquibase image
 docker-compose.yml   Local Postgres, plus Liquibase on demand
@@ -119,14 +119,16 @@ Every path is under `/api/v1`, including `/health` and the docs; nothing is serv
 | `GET /api/v1/accounts/{id}` | One account's details (404 if it does not exist) |
 | `POST /api/v1/accounts/{id}/events` | Record a manual `earn`, `burn`, `expire` or `adjust` event; points must be positive for earn, negative for burn and expire, and non-zero for adjust (404 if the account does not exist, 422 for a bad kind or sign, points beyond ±10^12, or `occurred_at` before the account's `opened_on` began in any time zone (midnight UTC+14) or more than a day ahead) |
 | `GET /api/v1/accounts/{id}/events` | One page of the account's ledger events, newest `occurred_at` first: `{"events": [...], "next_cursor": ...}`. `?limit=` sets the page size (default 25, 1 to 100); pass `next_cursor` back as `?cursor=` for the next page, which is null on the last one (404 if the account does not exist, 422 for a bad limit or cursor) |
-| `POST /api/v1/accounts/{id}/events/{event_id}/reversal` | Undo the event's whole operation (the event alone, or every leg of its transfer, on whichever accounts) in one transaction, returning `{"reversals": [...]}` (404 if the event is not on that account, 409 if any event in the operation was already reversed, 422 if the event is itself a reversal) |
+| `POST /api/v1/accounts/{id}/events/{event_id}/reversal` | Undo the event's whole operation (the event alone, or every leg of its transfer, on whichever accounts; a reconciliation adjust is undone alone: its snapshot stays and shows `adjust_reversed` true) in one transaction, returning `{"reversals": [...]}` (404 if the event is not on that account, 409 if any event in the operation was already reversed, 422 if the event is itself a reversal) |
+| `POST /api/v1/accounts/{id}/snapshots` | Record the balance a program reports: `points` (0 to 10^12), `balance_as_of` (same window as an event's `occurred_at`) and optional `external_ref`, with source `manual`. `balance_as_of` must not be earlier than the account's latest snapshot's (equal is allowed). In one transaction it compares `points` with the ledger balance as of `balance_as_of` (the account's events with `occurred_at` at or before it, leaving out undone events and their reversals, so an undone event counts as never having happened) and, if they differ, writes one `adjust` event with source `reconciliation`, the snapshot's `snapshot_id` and `occurred_at` = `balance_as_of` for the gap. Returns `{"snapshot": ..., "ledger_points": ..., "adjust": ... or null}`; the snapshot has the same fields as in the list, `adjust_event_id` and `adjust_reversed` included. Closed accounts are allowed, as for events. Undo the adjust through its event's reversal; the snapshot stays, with `adjust_reversed` true (404 if the account does not exist, 422 for points outside 0 to 10^12, a `balance_as_of` outside the window or earlier than the latest snapshot's, or a gap beyond 10^12; 409 if the snapshot already has a reconciliation adjust, which the database allows only one of) |
+| `GET /api/v1/accounts/{id}/snapshots` | One page of the account's snapshots, newest `balance_as_of` first, each with `adjust_event_id` (its reconciliation adjust, or null) and `adjust_reversed` (true once that adjust has been undone; false with no adjust or a live one): `{"snapshots": [...], "next_cursor": ...}`, paged like the events list (404 if the account does not exist, 422 for a bad limit or cursor) |
 | `POST /api/v1/transfers` | Move points between two active accounts on different programs: a `transfer_out` on `from_account_id` and a `transfer_in` on `to_account_id`, sharing a `transfer_group_id` and `occurred_at`, returning `{"transfer_group_id": ..., "events": [out, in]}`. `points_out` and `points_in` are both positive; `points_in` must equal floor(`points_out` × the pair's transfer ratio × (100 + `bonus_percent`) / 100), with optional `bonus_percent` (0 to 1000, default 0); the source balance must cover `points_out`. Undo either leg's reversal to undo both (422 if either account does not exist or is closed, both are on the same program, the pair has no ratio, `points_in` doesn't match it, the balance is too low, an amount is not between 1 and 10^12, or `occurred_at` is outside the same window as an event's, for either account) |
 | `GET /api/v1/transfer-ratios` | List the transfer ratios, ordered by id: `from_units` of `from_program_id` buy `to_units` of `to_program_id` (3:1 is 3 and 1) |
 | `POST /api/v1/transfer-ratios` | Add the ratio for a program pair, one per direction (409 if the pair already has one; 422 if a program does not exist, both are the same program, or units are not between 1 and 10^6) |
 | `PUT /api/v1/transfer-ratios/{id}` | Replace a ratio's `from_units` and `to_units`; past transfers keep their amounts (404 if it does not exist, 422 for units not between 1 and 10^6) |
 | `GET /api/v1/balances` | Every account, closed ones included, with its program and current points summed from the ledger (portfolio value comes later, with valuations) |
 
-The rest of the Phase 1a endpoints (snapshots, CSV import) are planned.
+The rest of the Phase 1a endpoints (CSV import) are planned.
 
 ## Roadmap
 

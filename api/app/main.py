@@ -4,6 +4,7 @@ from fastapi import APIRouter, FastAPI
 
 from app.routes import (
     accounts,
+    balance_snapshots,
     balances,
     ledger_events,
     programs,
@@ -30,6 +31,7 @@ api = APIRouter(prefix=API_PREFIX)
 api.include_router(programs.router)
 api.include_router(accounts.router)
 api.include_router(ledger_events.router)
+api.include_router(balance_snapshots.router)
 api.include_router(transfers.router)
 api.include_router(transfer_ratios.router)
 api.include_router(balances.router)

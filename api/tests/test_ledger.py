@@ -1,4 +1,5 @@
-"""app.ledger's write path, record_event, record_transfer and reverse_operation, called directly."""
+"""app.ledger's write path, record_event, record_transfer, record_snapshot and reverse_operation,
+called directly."""
 
 import uuid
 from datetime import UTC, date, datetime
@@ -12,13 +13,15 @@ from sqlalchemy.orm import Session
 from app.ledger import (
     LedgerRuleError,
     RecordedTransfer,
+    balance_at,
     expected_points_in,
     record_event,
+    record_snapshot,
     record_transfer,
     reverse_operation,
     validate_transfer_ratio,
 )
-from app.models import Account, LedgerEvent, Program, TransferRatio
+from app.models import Account, BalanceSnapshot, LedgerEvent, Program, TransferRatio
 
 # After every opened_on the tests use, so funding an account never trips the date rule.
 EARNED_AT = datetime(2026, 12, 5, tzinfo=UTC)
@@ -243,6 +246,46 @@ def test_reversal_without_a_target_is_rejected(db: Session, account: Account) ->
 
 def test_target_on_a_non_reversal_is_rejected(db: Session, account: Account) -> None:
     assert_rejected(db, account, "reverses_event_id must be set", reverses_event_id=1)
+
+
+def test_reconciliation_event_without_a_snapshot_is_rejected(db: Session, account: Account) -> None:
+    assert_rejected(
+        db, account, "snapshot_id must be set on reconciliation", kind="adjust", source="reconciliation"
+    )
+
+
+def test_snapshot_on_a_non_reconciliation_event_is_rejected(db: Session, account: Account) -> None:
+    with pytest.raises(LedgerRuleError, match="snapshot_id must be set on reconciliation"):
+        record_event(
+            db,
+            account,
+            kind="adjust",
+            points=100,
+            occurred_at=datetime(2026, 11, 1, tzinfo=UTC),
+            source="manual",
+            snapshot_id=1,
+        )
+
+    db.flush()
+    assert event_count(db) == 0
+
+
+def test_reconciliation_event_that_is_not_an_adjust_is_rejected(
+    db: Session, account: Account
+) -> None:
+    with pytest.raises(LedgerRuleError, match="reconciliation events must be adjust events"):
+        record_event(
+            db,
+            account,
+            kind="earn",
+            points=100,
+            occurred_at=datetime(2026, 11, 1, tzinfo=UTC),
+            source="reconciliation",
+            snapshot_id=1,
+        )
+
+    db.flush()
+    assert event_count(db) == 0
 
 
 @pytest.mark.parametrize(
@@ -697,3 +740,193 @@ def test_expected_points_in_rounds_down_in_integers(
     ratio = TransferRatio(from_units=from_units, to_units=to_units)
 
     assert expected_points_in(points_out, ratio, bonus_percent) == expected
+
+
+def snapshot_count(db: Session) -> int:
+    return db.scalar(select(func.count()).select_from(BalanceSnapshot)) or 0
+
+
+def snapshot(
+    db: Session,
+    account: Account,
+    *,
+    # Any, so tests can pass values the types would refuse.
+    points: Any = 1_000,
+    balance_as_of: Any = datetime(2026, 12, 10, tzinfo=UTC),
+    source: Any = "manual",
+    external_ref: Any = None,
+) -> Any:
+    """A valid manual snapshot dated after EARNED_AT; tests override only the fields they check."""
+    return record_snapshot(
+        db,
+        account,
+        points=points,
+        balance_as_of=balance_as_of,
+        source=source,
+        external_ref=external_ref,
+    )
+
+
+def assert_snapshot_rejected(db: Session, account: Account, match: str, **fields: Any) -> None:
+    """record_snapshot raises LedgerRuleError and adds neither a snapshot nor an event."""
+    snapshots, events = snapshot_count(db), event_count(db)
+
+    with pytest.raises(LedgerRuleError, match=match):
+        snapshot(db, account, **fields)
+
+    db.flush()
+    assert (snapshot_count(db), event_count(db)) == (snapshots, events)
+
+
+def test_record_snapshot_adds_the_snapshot_and_its_adjust(db: Session, account: Account) -> None:
+    record(db, account, points=5_000, occurred_at=EARNED_AT)
+
+    recorded = snapshot(db, account, points=4_000)
+
+    db.flush()
+    assert recorded.ledger_points == 5_000
+    assert recorded.adjust is not None
+    assert (recorded.adjust.kind, recorded.adjust.points, recorded.adjust.source) == (
+        "adjust",
+        -1_000,
+        "reconciliation",
+    )
+    assert recorded.adjust.snapshot_id == recorded.snapshot.id
+    assert recorded.adjust.occurred_at == recorded.snapshot.balance_as_of
+
+
+def test_record_snapshot_in_step_adds_no_adjust(db: Session, account: Account) -> None:
+    record(db, account, points=1_000, occurred_at=EARNED_AT)
+    before = event_count(db)
+
+    recorded = snapshot(db, account, points=1_000)
+
+    assert recorded.adjust is None
+    assert event_count(db) == before
+    assert recorded.snapshot in db
+
+
+def test_record_snapshot_does_not_commit(db: Session, account: Account) -> None:
+    snapshot(db, account, points=1_000)
+
+    db.rollback()
+
+    assert (snapshot_count(db), event_count(db)) == (0, 0)
+
+
+def test_record_snapshot_counts_pending_events_in_the_ledger_balance(
+    db: Session, account: Account
+) -> None:
+    # A bulk writer's earlier, uncommitted earn is flushed before the balance is read.
+    record(db, account, points=1_000, occurred_at=EARNED_AT)
+
+    recorded = snapshot(db, account, points=1_000)
+
+    assert recorded.adjust is None
+
+
+def test_record_snapshot_locks_the_account_before_reading_its_balance(
+    db: Session, account: Account
+) -> None:
+    statements: list[str] = []
+
+    def capture(*args: Any) -> None:
+        statements.append(str(args[2]))
+
+    listen(db.connection(), "before_cursor_execute", capture)
+
+    snapshot(db, account)
+
+    lock = next(i for i, sql in enumerate(statements) if "FOR NO KEY UPDATE" in sql)
+    balance = next(i for i, sql in enumerate(statements) if "sum(ledger_events.points)" in sql)
+    assert "FROM accounts" in statements[lock]
+    assert lock < balance
+
+
+@pytest.mark.parametrize("points", [-1, 10**12 + 1])
+def test_record_snapshot_points_outside_0_to_the_cap_are_rejected(
+    db: Session, account: Account, points: int
+) -> None:
+    assert_snapshot_rejected(db, account, "points must be between 0 and", points=points)
+
+
+def test_record_snapshot_gap_past_the_cap_is_rejected(db: Session, account: Account) -> None:
+    # Two events at the cap, so the ledger is 2 * 10**12 and a snapshot of 0 is 2 * 10**12 off.
+    record(db, account, points=10**12, occurred_at=EARNED_AT)
+    record(db, account, points=10**12, occurred_at=EARNED_AT)
+    db.flush()
+
+    assert_snapshot_rejected(db, account, "by more than 1000000000000", points=0)
+
+
+def test_record_snapshot_balance_as_of_without_a_time_zone_is_rejected(
+    db: Session, account: Account
+) -> None:
+    assert_snapshot_rejected(
+        db, account, "balance_as_of must include a time zone", balance_as_of=datetime(2026, 12, 1)
+    )
+
+
+def test_record_snapshot_balance_as_of_before_opened_on_is_rejected(
+    db: Session, account: Account
+) -> None:
+    assert_snapshot_rejected(
+        db,
+        account,
+        "balance_as_of must not be before account",
+        balance_as_of=datetime(2019, 1, 1, tzinfo=UTC),
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("points", True, "points: Input should be a valid integer"),
+        ("points", "500", "points: Input should be a valid integer"),
+        ("balance_as_of", "2026-12-01T00:00:00Z", "balance_as_of: Input should be a valid datetime"),
+        ("source", "reconciliation", "source: Input should be 'manual' or 'email'"),
+        ("external_ref", 42, "external_ref: Input should be a valid string"),
+    ],
+)
+def test_record_snapshot_wrong_argument_types_are_rejected(
+    db: Session, account: Account, field: str, value: Any, message: str
+) -> None:
+    assert_snapshot_rejected(db, account, message, **{field: value})
+
+
+def test_record_snapshot_older_than_the_latest_is_rejected(db: Session, account: Account) -> None:
+    snapshot(db, account, balance_as_of=datetime(2026, 12, 10, tzinfo=UTC))
+
+    assert_snapshot_rejected(
+        db,
+        account,
+        "balance_as_of must not be before .* latest snapshot",
+        balance_as_of=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+
+
+def test_balance_at_leaves_out_an_undone_event_and_its_reversal(
+    db: Session, account: Account
+) -> None:
+    earn = record(db, account, points=100, occurred_at=datetime(2026, 11, 1, tzinfo=UTC))
+    db.flush()
+    reverse_operation(db, earn, now=datetime(2026, 12, 15, tzinfo=UTC))
+
+    points = balance_at(db, account, datetime(2026, 12, 1, tzinfo=UTC))
+
+    assert points == 0
+
+
+def test_reverse_operation_of_a_reconciliation_adjust_reverses_only_it(
+    db: Session, account: Account
+) -> None:
+    record(db, account, points=5_000, occurred_at=EARNED_AT)
+    recorded = snapshot(db, account, points=4_000)
+    db.flush()
+    assert recorded.adjust is not None
+
+    reversals = reverse_operation(db, recorded.adjust)
+
+    assert [(r.reverses_event_id, r.points, r.snapshot_id) for r in reversals] == [
+        (recorded.adjust.id, 1_000, None)
+    ]

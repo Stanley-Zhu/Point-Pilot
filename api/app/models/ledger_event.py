@@ -55,5 +55,8 @@ class LedgerEvent(Base):
     reverses_event_id: Mapped[int | None] = mapped_column(
         ForeignKey("ledger_events.id"), unique=True
     )
-    # Set on reconciliation adjusts: the snapshot that revealed the gap.
-    snapshot_id: Mapped[int | None] = mapped_column(ForeignKey("balance_snapshots.id"))
+    # Set on reconciliation adjusts: the snapshot that revealed the gap. UNIQUE, so a snapshot
+    # has at most one adjust and its gap can't be closed twice.
+    snapshot_id: Mapped[int | None] = mapped_column(
+        ForeignKey("balance_snapshots.id"), unique=True
+    )

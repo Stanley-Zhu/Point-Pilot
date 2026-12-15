@@ -185,6 +185,19 @@ def test_an_event_can_be_reversed_only_once(db: Session, account: Account) -> No
     assert_rejected(db, second, "uq_ledger_events_reverses_event_id")
 
 
+def test_a_snapshot_can_have_only_one_adjust(db: Session, account: Account) -> None:
+    snapshot = BalanceSnapshot(
+        account_id=account.id, points=0, balance_as_of=datetime.now(UTC), source="manual"
+    )
+    db.add(snapshot)
+    db.flush()
+    db.add(make_event(account, kind="adjust", source="reconciliation", snapshot_id=snapshot.id))
+    db.flush()
+
+    second = make_event(account, kind="adjust", source="reconciliation", snapshot_id=snapshot.id)
+    assert_rejected(db, second, "uq_ledger_events_snapshot_id")
+
+
 def test_reimporting_the_same_row_is_rejected(db: Session, account: Account) -> None:
     db.add(make_event(account, source="csv", external_ref="row-1"))
     db.flush()
