@@ -36,13 +36,20 @@ The main session acts as orchestrator: it owns branching, pushing, the PR and th
 Subagents never push, open PRs or switch branches.
 
 1. The orchestrator creates a new `feature/<name>` branch from `main`.
-2. The `feature-coder` subagent (`.claude/agents/feature-coder.md`) implements the change,
-   with tests, and commits it on the feature branch.
+2. The coding subagent implements the change, with tests, and commits it on the feature
+   branch: `feature-coder` (`.claude/agents/feature-coder.md`) for API (`api/`) work,
+   `ui-coder` (`.claude/agents/ui-coder.md`) for web (`web/`) work. For a change spanning
+   both, on the same branch: `feature-coder` does the `api/` part and commits, then `ui-coder`
+   does the `web/` part and commits; `pr-reviewer` reviews the combined diff. (Or the
+   orchestrator splits it into two PRs, API first.) When `feature-coder` changes an API
+   request or response shape, it also updates the TypeScript mirrors in `web/src/api/*.ts`
+   and the sample data so the contract stays in step; screens and components stay with
+   `ui-coder`.
 3. The `pr-reviewer` subagent (`.claude/agents/pr-reviewer.md`), which did not write the code,
    reviews the diff against `main` and reports findings as BLOCKER, SHOULD-FIX or NIT. It also
    challenges the system design behind the change and reports those as DESIGN QUESTION.
-4. The orchestrator sends the review findings back to `feature-coder`, which fixes all
-   blockers and should-fixes.
+4. The orchestrator sends each review finding to the coding subagent that owns its path,
+   which fixes all blockers and should-fixes.
 5. The orchestrator pushes the branch and opens a PR to `main` describing the change, the
    tests, the review outcome and known follow-ups. Design questions go in their own section
    and are reported to Stanley; the orchestrator does not change the design to answer them
