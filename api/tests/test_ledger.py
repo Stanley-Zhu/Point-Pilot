@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.ledger import (
     LedgerRuleError,
     RecordedTransfer,
+    balance_at,
     expected_points_in,
     record_event,
     record_snapshot,
@@ -891,6 +892,29 @@ def test_record_snapshot_wrong_argument_types_are_rejected(
     db: Session, account: Account, field: str, value: Any, message: str
 ) -> None:
     assert_snapshot_rejected(db, account, message, **{field: value})
+
+
+def test_record_snapshot_older_than_the_latest_is_rejected(db: Session, account: Account) -> None:
+    snapshot(db, account, balance_as_of=datetime(2026, 12, 10, tzinfo=UTC))
+
+    assert_snapshot_rejected(
+        db,
+        account,
+        "balance_as_of must not be before .* latest snapshot",
+        balance_as_of=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+
+
+def test_balance_at_leaves_out_an_undone_event_and_its_reversal(
+    db: Session, account: Account
+) -> None:
+    earn = record(db, account, points=100, occurred_at=datetime(2026, 11, 1, tzinfo=UTC))
+    db.flush()
+    reverse_operation(db, earn, now=datetime(2026, 12, 15, tzinfo=UTC))
+
+    points = balance_at(db, account, datetime(2026, 12, 1, tzinfo=UTC))
+
+    assert points == 0
 
 
 def test_reverse_operation_of_a_reconciliation_adjust_reverses_only_it(

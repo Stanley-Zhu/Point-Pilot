@@ -16,7 +16,7 @@ from typing import Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.models import Account, BalanceSnapshot, LedgerEvent, TransferRatio
 from app.models.views import account_balances
@@ -362,14 +362,28 @@ class RecordedSnapshot(NamedTuple):
 
 
 def balance_at(db: Session, account: Account, as_of: datetime) -> int:
-    """The account's ledger balance at as_of: every event that occurred at or before it.
+    """The account's ledger balance at as_of: every event that occurred at or before it, except
+    undone ones.
 
+    An undone event and its reversal are both left out, so the event counts as never having
+    happened at any as_of. Counting them by occurred_at instead would be wrong: a reversal is
+    dated when it was made, so a backdated snapshot would count the undone event but not its
+    reversal, and reconcile against points that were never there.
     Pending events in the session are flushed first (autoflush), so a bulk writer's earlier,
     uncommitted events count.
     """
+    # Aliased, so SQLAlchemy doesn't correlate the subquery with the outer ledger_events.
+    reversal = aliased(LedgerEvent)
+    undone_ids = select(reversal.reverses_event_id).where(
+        reversal.account_id == account.id, reversal.reverses_event_id.is_not(None)
+    )
     total = db.scalar(
         select(func.coalesce(func.sum(LedgerEvent.points), 0)).where(
-            LedgerEvent.account_id == account.id, LedgerEvent.occurred_at <= as_of
+            LedgerEvent.account_id == account.id,
+            LedgerEvent.occurred_at <= as_of,
+            # Every reversal undoes an event, so this leaves out every reversal.
+            LedgerEvent.reverses_event_id.is_(None),
+            LedgerEvent.id.not_in(undone_ids),
         )
     )
     # SUM of BIGINT is NUMERIC, which psycopg reads as a Decimal.
@@ -388,9 +402,15 @@ def record_snapshot(
     """Add the balance a program reported, and reconcile the ledger with it. The caller commits.
 
     The snapshot is compared with the ledger balance as of balance_as_of (events that occurred
-    at or before it). If they differ, one adjust event with source 'reconciliation', dated
-    balance_as_of and linked by snapshot_id, closes the gap, so the ledger agrees with the
-    program from then on. Recording the same snapshot again writes no second adjust.
+    at or before it, leaving out undone events and their reversals). If they differ, one adjust
+    event with source 'reconciliation', dated balance_as_of and linked by snapshot_id, closes the
+    gap, so the ledger agrees with the program from then on. Recording an identical snapshot
+    again still adds a second snapshot row, but writes no second adjust as long as no event has
+    since landed at or before balance_as_of (one that has is a new gap, and is adjusted).
+
+    balance_as_of must not be earlier than the account's latest snapshot's (equal is allowed):
+    an older snapshot's adjust would be dated before the newer one's, and the newer adjust,
+    computed without it, would still stand, so the gap would be counted twice.
 
     balance_as_of follows an event's occurred_at rule, since it dates the adjust. Closed accounts
     are allowed, like manual events: a closing statement can still correct the ledger. Raises
@@ -410,6 +430,17 @@ def record_snapshot(
     # Locked before the balance is read, so two snapshots at once can't both see the same gap and
     # adjust it twice, and a transfer can't spend points the adjust is about to take away.
     _lock_account(db, account)
+    # Read under the lock, so a newer snapshot can't be committed between this check and the adjust.
+    latest = db.scalar(
+        select(func.max(BalanceSnapshot.balance_as_of)).where(
+            BalanceSnapshot.account_id == account.id
+        )
+    )
+    if latest is not None and fields.balance_as_of < latest:
+        raise LedgerRuleError(
+            f"balance_as_of must not be before account {account.id}'s latest snapshot, "
+            f"as of {latest.isoformat()}."
+        )
     ledger_points = balance_at(db, account, fields.balance_as_of)
     gap = fields.points - ledger_points
     # Checked before the snapshot is added, with every other rule the adjust could break (its

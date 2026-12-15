@@ -9,7 +9,9 @@ through the events' reversal route and leaves the snapshot in place.
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
+from psycopg import errors
 from sqlalchemy import Select, and_, select, tuple_
+from sqlalchemy.exc import IntegrityError
 
 from app.db import DbSession
 from app.ledger import LedgerRuleError, record_snapshot
@@ -36,8 +38,8 @@ def account_not_found(account_id: int) -> HTTPException:
 def snapshots_of(account_id: int) -> Select:
     """The account's snapshots, each with its adjust's id as adjust_event_id (null if none).
 
-    Only reconciliation adjusts carry a snapshot_id, and record_snapshot writes at most one per
-    snapshot, so the join never repeats a snapshot. It also matches on account_id, so Postgres
+    Only reconciliation adjusts carry a snapshot_id, and uq_ledger_events_snapshot_id allows at
+    most one per snapshot, so the join never repeats a snapshot. It also matches on account_id, so Postgres
     can use the account index on ledger_events instead of scanning the whole table.
     """
     return (
@@ -104,7 +106,20 @@ def create_snapshot(
         # Releases the account row's lock, if record_snapshot took it.
         db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        # record_snapshot writes at most one adjust for a snapshot it has just added, so this
+        # shouldn't happen here; the unique constraint is what guarantees it, not that code.
+        orig = exc.orig
+        if isinstance(orig, errors.UniqueViolation) and (
+            orig.diag.constraint_name == "uq_ledger_events_snapshot_id"
+        ):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "The snapshot already has a reconciliation adjust."
+            ) from exc
+        raise
     snapshot = db.execute(
         snapshots_of(account_id).where(BalanceSnapshot.id == recorded.snapshot.id)
     ).one()

@@ -18,3 +18,5 @@ databaseChangeLog:
       file: changes/006-account-opened-on.sql
   - include:
       file: changes/007-transfer-ratios.sql
+  - include:
+      file: changes/008-one-adjust-per-snapshot.sql

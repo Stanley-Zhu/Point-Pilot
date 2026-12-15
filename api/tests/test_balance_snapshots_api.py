@@ -9,7 +9,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.ledger import RecordedSnapshot, record_event, record_snapshot
 from app.models import Account, BalanceSnapshot, LedgerEvent
+from app.routes import balance_snapshots
 
 HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
 OPENED_ON = "2020-01-01"
@@ -403,17 +405,26 @@ def test_list_for_an_account_with_no_snapshots_is_an_empty_page(client: TestClie
     assert response.json() == {"snapshots": [], "next_cursor": None}
 
 
-def test_list_is_newest_balance_as_of_first(client: TestClient) -> None:
+def test_list_is_newest_balance_as_of_first(client: TestClient, db: Session) -> None:
     account_id = create_account(client)
     older = create_snapshot(client, account_id, 0, balance_as_of="2026-10-01T00:00:00Z")
     newer = create_snapshot(client, account_id, 0, balance_as_of="2026-12-01T00:00:00Z")
-    middle = create_snapshot(client, account_id, 0, balance_as_of="2026-11-01T00:00:00Z")
+    # Inserted directly, since the API rejects a snapshot older than the latest: a higher id with
+    # an earlier balance_as_of shows the list orders by balance_as_of, not by id.
+    middle = BalanceSnapshot(
+        account_id=account_id,
+        points=0,
+        balance_as_of=datetime(2026, 11, 1, tzinfo=UTC),
+        source="manual",
+    )
+    db.add(middle)
+    db.flush()
 
     page = list_page(client, account_id)
 
     assert [s["id"] for s in page["snapshots"]] == [
         newer["snapshot"]["id"],
-        middle["snapshot"]["id"],
+        middle.id,
         older["snapshot"]["id"],
     ]
 
@@ -479,10 +490,15 @@ def test_list_limit_outside_1_to_100_is_unprocessable(client: TestClient, limit:
 
 def test_walking_the_pages_returns_every_snapshot_once_in_order(client: TestClient) -> None:
     account_id = create_account(client)
-    ids = snapshots_a_day_apart(client, account_id, 6)
-    # Same balance_as_of as the oldest, so the second page ends inside a tie broken by id.
-    tied = create_snapshot(client, account_id, 0, balance_as_of="2026-11-01T00:00:00Z")
-    expected = ids[:-1] + [tied["snapshot"]["id"], ids[-1]]
+    # Two on 11-04, third and fourth newest, so the first page of 3 ends inside a tie broken by id.
+    days = ["01", "02", "03", "04", "04", "05", "06"]
+    ids = [
+        create_snapshot(client, account_id, 0, balance_as_of=f"2026-11-{day}T00:00:00Z")[
+            "snapshot"
+        ]["id"]
+        for day in days
+    ]
+    expected = ids[::-1]
     seen: list[int] = []
     cursor = None
 
@@ -598,14 +614,112 @@ def test_snapshot_dated_after_an_undone_adjust_reconciles_again(client: TestClie
     assert again["adjust"]["points"] == -800
 
 
-def test_snapshot_dated_before_an_undo_does_not_count_the_reversal(client: TestClient) -> None:
+def test_snapshot_after_an_undone_earn_does_not_count_it(client: TestClient) -> None:
+    account_id = create_account(client)
+    earn = create_event(client, account_id, points=100, occurred_at="2026-11-01T00:00:00Z")
+    reverse(client, account_id, earn["id"])
+
+    # The reversal is dated now, after AS_OF, but the undone earn counts as never having happened.
+    recorded = create_snapshot(client, account_id, 0, balance_as_of="2026-12-01T00:00:00Z")
+
+    assert recorded["ledger_points"] == 0
+    assert recorded["adjust"] is None
+    assert points_of(client, account_id) == 0
+
+
+def test_reentering_a_statement_after_undoing_its_adjust_adjusts_again(client: TestClient) -> None:
     account_id = create_account(client)
     create_event(client, account_id, points=5_000)
     adjust = create_snapshot(client, account_id, 4_200)["adjust"]
     reverse(client, account_id, adjust["id"])
 
-    # A reversal occurs when it is made (now), after AS_OF, so as of AS_OF the adjust still stands.
     again = create_snapshot(client, account_id, 4_200)
 
-    assert again["ledger_points"] == 4_200
-    assert again["adjust"] is None
+    assert again["ledger_points"] == 5_000
+    assert again["adjust"]["points"] == -800
+    assert points_of(client, account_id) == 4_200
+
+
+# Order
+
+
+def test_snapshot_older_than_the_latest_is_unprocessable(client: TestClient) -> None:
+    account_id = create_account(client)
+    create_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
+
+    response = post_snapshot(client, account_id, 100, balance_as_of="2026-12-01T00:00:00Z")
+
+    assert response.status_code == 422
+    assert response.json()["detail"] == (
+        f"balance_as_of must not be before account {account_id}'s latest snapshot, "
+        "as of 2026-12-10T00:00:00+00:00."
+    )
+
+
+def test_rejected_older_snapshot_does_not_double_count_the_gap(client: TestClient) -> None:
+    account_id = create_account(client)
+    create_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
+
+    post_snapshot(client, account_id, 100, balance_as_of="2026-12-01T00:00:00Z")
+
+    assert points_of(client, account_id) == 100
+
+
+def test_rejected_older_snapshot_saves_nothing(client: TestClient, db: Session) -> None:
+    account_id = create_account(client)
+    create_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
+    before = (snapshot_count(db), event_count(db))
+
+    post_snapshot(client, account_id, 100, balance_as_of="2026-12-01T00:00:00Z")
+
+    assert (snapshot_count(db), event_count(db)) == before
+
+
+def test_snapshot_as_of_the_same_time_as_the_latest_is_accepted(client: TestClient) -> None:
+    account_id = create_account(client)
+    create_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
+
+    response = post_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
+
+    assert response.status_code == 201, response.text
+
+
+def test_another_accounts_later_snapshot_does_not_block_an_earlier_one(client: TestClient) -> None:
+    hyatt = create_account(client)
+    marriott = create_account(client, name="Marriott Bonvoy")
+    create_snapshot(client, marriott, 0, balance_as_of="2026-12-10T00:00:00Z")
+
+    response = post_snapshot(client, hyatt, 0, balance_as_of="2026-12-01T00:00:00Z")
+
+    assert response.status_code == 201, response.text
+
+
+# One adjust per snapshot
+
+
+def test_second_adjust_for_a_snapshot_is_a_conflict(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    account_id = create_account(client)
+    first = create_snapshot(client, account_id, 1_000)
+
+    def record_a_second_adjust(db: Session, account: Account, **fields: Any) -> RecordedSnapshot:
+        # A writer bug the database must catch: an extra adjust for a snapshot that has one.
+        recorded = record_snapshot(db, account, **fields)
+        record_event(
+            db,
+            account,
+            kind="adjust",
+            points=1,
+            occurred_at=recorded.snapshot.balance_as_of,
+            source="reconciliation",
+            snapshot_id=first["snapshot"]["id"],
+        )
+        return recorded
+
+    monkeypatch.setattr(balance_snapshots, "record_snapshot", record_a_second_adjust)
+
+    response = post_snapshot(client, account_id, 1_000)
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == "The snapshot already has a reconciliation adjust."
