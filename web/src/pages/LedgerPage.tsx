@@ -16,6 +16,7 @@ import {
   useAccountEvents,
   useCreateEvent,
   useReverseEvent,
+  type EventPostOutcome,
   type LedgerEventRead,
   type ManualEventKind,
 } from "../api/ledgerEvents";
@@ -35,6 +36,7 @@ import {
   undoneEventIds,
 } from "../lib/ledgerDisplay";
 import { KIND_LABEL } from "../lib/programDisplay";
+import { heldEventNotice } from "../lib/reviewDisplay";
 import "../styles/ledger.css";
 import "../styles/table.css";
 
@@ -75,7 +77,9 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
   const [note, setNote] = useState("");
   const [pointsInvalid, setPointsInvalid] = useState(false);
   const [dateInvalid, setDateInvalid] = useState(false);
-  const [added, setAdded] = useState(false);
+  // What the last add came back as: recorded, or held for review (and so not in the ledger yet).
+  const [outcome, setOutcome] = useState<EventPostOutcome["outcome"] | null>(null);
+  const [heldText, setHeldText] = useState("");
   // Focus is moved after the render that shows the field's error or clears it, so a screen
   // reader reads the field with its current description. The counter forces that render even
   // when a repeated invalid submit changes no other state.
@@ -115,7 +119,7 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
     const iso = localInputToIso(occurredAt);
     setPointsInvalid(signed === null);
     setDateInvalid(iso === null);
-    setAdded(false);
+    setOutcome(null);
     if (signed === null || iso === null) {
       // The first invalid field, so its error is read out; nothing else announces it.
       requestFocus(signed === null ? pointsRef.current : dateRef.current);
@@ -125,11 +129,14 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
     create.mutate(
       { kind, points: signed, occurred_at: iso, note: note.trim() || null },
       {
-        onSuccess: () => {
-          // Kind and date stay, as backfilling often enters several of the same in a row.
+        onSuccess: (result) => {
+          // Kind and date stay, as backfilling often enters several of the same in a row. A
+          // held event is cleared too: it's saved in the review queue, and resending would hold
+          // a second copy.
           setPoints("");
           setNote("");
-          setAdded(true);
+          setOutcome(result.outcome);
+          if (result.outcome === "held") setHeldText(heldEventNotice(result.review_item));
           // Ready for the next event; the status message announces this one.
           requestFocus(pointsRef.current);
         },
@@ -248,8 +255,19 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
             {create.isPending ? "Adding…" : "Add event"}
           </button>
           {/* Always mounted, so screen readers announce the text when it appears. */}
-          <p className="point-pilot-form-status" role="status">
-            {added && "Event added."}
+          <p
+            className={`point-pilot-form-status${outcome === "held" ? " point-pilot-form-held" : ""}`}
+            role="status"
+          >
+            {outcome === "recorded" && "Event added."}
+            {outcome === "held" && (
+              <>
+                {heldText}{" "}
+                <Link to="/review" className="point-pilot-link">
+                  Resolve it in the review queue
+                </Link>
+              </>
+            )}
           </p>
         </div>
         {serverError}
@@ -277,7 +295,14 @@ function undoErrorText(error: unknown): string {
 }
 
 function confirmText(event: LedgerEventRead): string {
-  // Undo reverses the whole operation, so a transfer leg takes its other leg with it.
+  // Undo reverses the whole operation. A review decision is the widest one: it can include a
+  // transfer's legs and offset adjusts on other accounts, so it is checked first.
+  if (event.review_item_id !== null) {
+    return (
+      "Undo this review decision? Every event it wrote is reversed, on every account it touched, " +
+      "not just this one. The originals stay in the ledger, and the review item stays resolved."
+    );
+  }
   return isTransferLeg(event)
     ? "Undo this transfer? Both legs are reversed, on both accounts. The originals stay in the ledger."
     : `Undo this ${describeEvent(event)}? A reversal is added; the original stays in the ledger.`;

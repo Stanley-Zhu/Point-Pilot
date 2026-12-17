@@ -60,3 +60,8 @@ class LedgerEvent(Base):
     snapshot_id: Mapped[int | None] = mapped_column(
         ForeignKey("balance_snapshots.id"), unique=True
     )
+    # Set on every event a review item's resolution wrote; undo reverses them together. It
+    # references the resolution, so only a resolved item can have events.
+    review_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("review_resolutions.review_item_id"), index=True
+    )

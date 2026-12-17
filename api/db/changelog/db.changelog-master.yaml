@@ -20,3 +20,5 @@ databaseChangeLog:
       file: changes/007-transfer-ratios.sql
   - include:
       file: changes/008-one-adjust-per-snapshot.sql
+  - include:
+      file: changes/009-review-queue.sql

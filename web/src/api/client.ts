@@ -74,8 +74,18 @@ export async function getJson<T>(path: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-/** POST a JSON body (or none) to an API path; throws ApiError on a non-2xx status. */
-export async function postJson<T>(path: string, body?: unknown): Promise<T> {
+/** A parsed 2xx response with its status, for writes where 201 and 202 mean different things. */
+export interface StatusAndBody<T> {
+  status: number;
+  body: T;
+}
+
+/**
+ * POST a JSON body (or none) to an API path and return the status with the parsed body; throws
+ * ApiError on a non-2xx status. For endpoints that answer 201 when they write and 202 when they
+ * hold the request for review (see reviewItems.ts).
+ */
+export async function postJsonWithStatus<T>(path: string, body?: unknown): Promise<StatusAndBody<T>> {
   const res = await fetch(apiUrl(path), {
     method: "POST",
     headers: {
@@ -85,5 +95,10 @@ export async function postJson<T>(path: string, body?: unknown): Promise<T> {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!res.ok) throw await readError(res, path);
-  return (await res.json()) as T;
+  return { status: res.status, body: (await res.json()) as T };
+}
+
+/** POST a JSON body (or none) to an API path; throws ApiError on a non-2xx status. */
+export async function postJson<T>(path: string, body?: unknown): Promise<T> {
+  return (await postJsonWithStatus<T>(path, body)).body;
 }

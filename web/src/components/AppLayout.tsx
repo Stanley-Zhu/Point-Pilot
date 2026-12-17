@@ -1,14 +1,25 @@
 import { useLayoutEffect, useRef } from "react";
 import { NavLink, Outlet, ScrollRestoration, useLocation } from "react-router";
+import { usePendingReviewCount } from "../api/reviewItems";
 import "../styles/layout.css";
 
 function navClass({ isActive }: { isActive: boolean }): string {
   return `point-pilot-nav-link${isActive ? " point-pilot-nav-link-active" : ""}`;
 }
 
+/**
+ * "Review (3)" while items wait, so held entries aren't forgotten; just "Review" with none, or
+ * before the count loads. The API sends no total, so a full first page reads "25+".
+ */
+function reviewLinkText(pending: { count: number; more: boolean } | null): string {
+  if (!pending || pending.count === 0) return "Review";
+  return `Review (${pending.count}${pending.more ? "+" : ""})`;
+}
+
 /** The frame every page renders inside: brand, top nav, then the page in <main>. */
 export default function AppLayout() {
   const { pathname } = useLocation();
+  const pendingCount = usePendingReviewCount();
   const mainRef = useRef<HTMLElement>(null);
   const lastPathname = useRef(pathname);
 
@@ -41,6 +52,11 @@ export default function AppLayout() {
             <li>
               <NavLink to="/programs" className={navClass}>
                 Programs
+              </NavLink>
+            </li>
+            <li>
+              <NavLink to="/review" className={navClass}>
+                {reviewLinkText(pendingCount)}
               </NavLink>
             </li>
           </ul>

@@ -1,5 +1,6 @@
-import { USE_SAMPLE, getJson, postJson } from "./client";
+import { USE_SAMPLE, getJson } from "./client";
 import type { LedgerEventRead } from "./ledgerEvents";
+import { type SnapshotReviewItem, type WriteOutcome, postMaybeHeld } from "./reviewItems";
 
 /* Mirrors api/app/schemas/balance_snapshot.py (BalanceSnapshotRead, BalanceSnapshotPage,
  * BalanceSnapshotCreate, RecordedSnapshotRead). Fields stay snake_case, as the API sends them,
@@ -46,6 +47,13 @@ export interface RecordedSnapshotRead {
   adjust: LedgerEventRead | null;
 }
 
+/**
+ * POST .../snapshots: "recorded" (201) with the snapshot and its adjust, or "held" (202) with a
+ * review item when balance_as_of is earlier than the account's latest snapshot's (equal is
+ * recorded); then nothing is stored yet.
+ */
+export type SnapshotPostOutcome = WriteOutcome<RecordedSnapshotRead, SnapshotReviewItem>;
+
 export const SNAPSHOTS_PAGE_SIZE = 25;
 
 export function snapshotsQueryKey(accountId: number) {
@@ -66,11 +74,13 @@ export async function fetchSnapshotsPage(
   return getJson<BalanceSnapshotPage>(`/accounts/${accountId}/snapshots?${params}`);
 }
 
-/** Record a balance; the API reconciles the ledger with it. Writes need the API, as for events. */
+/** Record a balance; the API reconciles the ledger with it, or holds an older snapshot for
+ * review. Writes need the API, as for events. */
 export async function createSnapshot(
   accountId: number,
   body: BalanceSnapshotCreate
-): Promise<RecordedSnapshotRead> {
+): Promise<SnapshotPostOutcome> {
   if (USE_SAMPLE) throw new Error("Sample data is read-only.");
-  return postJson<RecordedSnapshotRead>(`/accounts/${accountId}/snapshots`, body);
+  const path = `/accounts/${accountId}/snapshots`;
+  return postMaybeHeld<RecordedSnapshotRead, SnapshotReviewItem>(path, body);
 }

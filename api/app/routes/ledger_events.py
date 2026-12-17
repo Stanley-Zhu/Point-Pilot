@@ -1,20 +1,25 @@
 """An account's ledger events: record manual ones, list them, and undo an operation with reversals.
 
 The ledger is append-only, so there is no update or delete; undo writes new reversal events.
-Every write goes through app.ledger.record_event, which applies the ledger rules.
+Every write goes through app.ledger's write path, which applies the ledger rules. A manual event
+dated at or before the account's latest snapshot is held for review instead (202, see
+app/review_queue.py); undo is never held.
 """
 
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
+from fastapi.responses import JSONResponse
 from psycopg import errors
 from sqlalchemy import select, tuple_
 from sqlalchemy.exc import IntegrityError
 
 from app.db import DbSession
-from app.ledger import LedgerRuleError, record_event, reverse_operation
-from app.models import Account, LedgerEvent
+from app.ledger import LedgerRuleError, reverse_operation
+from app.models import Account, LedgerEvent, ReviewItem
 from app.pagination import BIGINT_MAX, decode_cursor, encode_cursor
+from app.review_queue import submit_event
+from app.routes.review_items import HELD_RESPONSES, held_response
 from app.schemas.ledger_event import (
     LedgerEventCreate,
     LedgerEventPage,
@@ -64,9 +69,17 @@ def list_events(
     )
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
-def create_event(account_id: AccountId, body: LedgerEventCreate, db: DbSession) -> LedgerEventRead:
-    """Record a manual earn, burn, expire or adjust.
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    response_model=LedgerEventRead,
+    responses=HELD_RESPONSES,
+)
+def create_event(
+    account_id: AccountId, body: LedgerEventCreate, db: DbSession
+) -> LedgerEventRead | JSONResponse:
+    """Record a manual earn, burn, expire or adjust (201), or hold it for review (202) if it
+    occurred at or before the account's latest snapshot.
 
     Closed accounts accept events too, so a late expiry or correction can still be recorded.
     """
@@ -76,11 +89,15 @@ def create_event(account_id: AccountId, body: LedgerEventCreate, db: DbSession) 
     if account is None:
         raise account_not_found(account_id)
     try:
-        event = record_event(db, account, source="manual", **body.model_dump())
+        result = submit_event(db, account, source="manual", **body.model_dump())
     except LedgerRuleError as exc:
+        # Releases the account row's lock, if submit_event took it.
+        db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     db.commit()
-    return LedgerEventRead.model_validate(event)
+    if isinstance(result, ReviewItem):
+        return held_response(db, result)
+    return LedgerEventRead.model_validate(result)
 
 
 @router.post("/{event_id}/reversal", status_code=status.HTTP_201_CREATED)

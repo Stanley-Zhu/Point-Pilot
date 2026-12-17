@@ -2,7 +2,7 @@ import { ApiError } from "./client";
 import type { LedgerEventKind, LedgerEventPage, LedgerEventRead } from "./ledgerEvents";
 
 /** An ISO timestamp `days` before now at a fixed local time, so the sample stays recent. */
-function daysAgo(days: number, hour = 12): string {
+export function daysAgo(days: number, hour = 12): string {
   const d = new Date();
   d.setDate(d.getDate() - days);
   d.setHours(hour, 0, 0, 0);
@@ -71,6 +71,7 @@ function toRead(e: SampleEvent, index: number): LedgerEventRead {
     transfer_group_id: e.transfer_group_id ?? null,
     reverses_event_id: e.reverses === undefined ? null : e.reverses + 1,
     snapshot_id: null,
+    review_item_id: null,
   };
 }
 

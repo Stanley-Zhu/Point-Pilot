@@ -1,8 +1,10 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { USE_SAMPLE, getJson, postJson } from "./client";
+import { type EventReviewItem, type WriteOutcome, postMaybeHeld } from "./reviewItems";
 
 /* Mirrors api/app/schemas/ledger_event.py (LedgerEventRead, LedgerEventPage, LedgerEventCreate,
- * ReversalsRead). Fields stay snake_case, as the API sends them, so there is no mapping layer. */
+ * ReversalsRead). Fields stay snake_case, as the API sends them, so there is no mapping layer.
+ * POST .../events may hold the event for review instead of recording it (EventPostOutcome). */
 
 // Mirrors LedgerEventKind in api/app/ledger.py (ck_ledger_events_kind).
 export type LedgerEventKind =
@@ -37,6 +39,8 @@ export interface LedgerEventRead {
   transfer_group_id: string | null;
   reverses_event_id: number | null;
   snapshot_id: number | null;
+  /** Set on every event a review item's resolution wrote; undoing any of them undoes them all. */
+  review_item_id: number | null;
 }
 
 export interface LedgerEventPage {
@@ -56,6 +60,12 @@ export interface LedgerEventCreate {
 export interface ReversalsRead {
   reversals: LedgerEventRead[];
 }
+
+/**
+ * POST .../events: "recorded" (201) with the event, or "held" (202) with a review item when
+ * occurred_at is at or before the account's latest snapshot; then nothing is in the ledger yet.
+ */
+export type EventPostOutcome = WriteOutcome<LedgerEventRead, EventReviewItem>;
 
 export const EVENTS_PAGE_SIZE = 25;
 
@@ -98,9 +108,12 @@ function refuseInSampleMode() {
   if (USE_SAMPLE) throw new Error("Sample data is read-only.");
 }
 
-export async function createEvent(accountId: number, body: LedgerEventCreate): Promise<LedgerEventRead> {
+export async function createEvent(
+  accountId: number,
+  body: LedgerEventCreate
+): Promise<EventPostOutcome> {
   refuseInSampleMode();
-  return postJson<LedgerEventRead>(`/accounts/${accountId}/events`, body);
+  return postMaybeHeld<LedgerEventRead, EventReviewItem>(`/accounts/${accountId}/events`, body);
 }
 
 export async function reverseEvent(accountId: number, eventId: number): Promise<ReversalsRead> {
@@ -110,7 +123,8 @@ export async function reverseEvent(accountId: number, eventId: number): Promise<
 
 /*
  * Every events query is invalidated, not just this account's: undoing a transfer also reverses
- * its leg on the other account. Balances change with any write.
+ * its leg on the other account. Balances change with any write, and a new event may have been
+ * held for review instead.
  */
 function useInvalidateLedger() {
   const queryClient = useQueryClient();
@@ -118,6 +132,7 @@ function useInvalidateLedger() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: ["events"] }),
       queryClient.invalidateQueries({ queryKey: ["balances"] }),
+      queryClient.invalidateQueries({ queryKey: ["review-items"] }),
     ]);
 }
 

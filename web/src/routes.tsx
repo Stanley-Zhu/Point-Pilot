@@ -5,6 +5,7 @@ import { PageErrorPage, RootErrorPage } from "./pages/ErrorPage";
 import LedgerPage from "./pages/LedgerPage";
 import NotFoundPage from "./pages/NotFoundPage";
 import ProgramsPage from "./pages/ProgramsPage";
+import ReviewPage from "./pages/ReviewPage";
 
 /*
  * The one route table. App mounts it with createBrowserRouter and the tests with
@@ -25,6 +26,7 @@ export const routes: RouteObject[] = [
           { index: true, element: <DashboardPage /> },
           { path: "programs", element: <ProgramsPage /> },
           { path: "accounts/:accountId", element: <LedgerPage /> },
+          { path: "review", element: <ReviewPage /> },
           { path: "*", element: <NotFoundPage /> },
         ],
       },
