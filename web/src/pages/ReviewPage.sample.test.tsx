@@ -39,7 +39,7 @@ describe("ReviewPage with sample data", () => {
 
     const card = await screen.findByRole("article", { name: "Older balance for United MileagePlus" });
     expect(within(card).getByText(/^United MileagePlus reported 42,650 miles as of /)).toBeTruthy();
-    expect(screen.getAllByRole("article")).toHaveLength(4);
+    expect(screen.getAllByRole("article")).toHaveLength(5);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -55,7 +55,7 @@ describe("ReviewPage with sample data", () => {
   it("shows the sample pending count in the nav", async () => {
     renderAt("/review");
 
-    expect(await screen.findByRole("link", { name: "Review (4)" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Review (5)" })).toBeTruthy();
   });
 
   it("shows the sample decided items under All", async () => {

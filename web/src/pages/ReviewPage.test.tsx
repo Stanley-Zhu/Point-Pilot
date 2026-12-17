@@ -66,6 +66,7 @@ function createSnapshotItem(overrides: Partial<SnapshotReviewItem> = {}): Snapsh
     conflicts: [{ account_id: 3, snapshot_id: 103, points: 42650, balance_as_of: SNAPSHOT_AT }],
     allowed_actions: ["adjust", "history", "dismiss"],
     resolution: null,
+    previous_resolutions: [],
     request: { points: 25400, balance_as_of: HELD_AT, source: "manual", external_ref: null },
     preview: { ledger_points: 24000, gap: 1400, next_snapshot_id: 103, next_balance_as_of: SNAPSHOT_AT },
     ...overrides,
@@ -82,6 +83,7 @@ function createEventItem(overrides: Partial<EventReviewItem> = {}): EventReviewI
     conflicts: [{ account_id: 3, snapshot_id: 103, points: 42650, balance_as_of: SNAPSHOT_AT }],
     allowed_actions: ["missing", "already_counted", "dismiss"],
     resolution: null,
+    previous_resolutions: [],
     request: { kind: "earn", points: 1200, occurred_at: HELD_AT, source: "manual", note: "Dining bonus" },
     preview: {
       offsets: [{ account_id: 3, points: -1200, occurred_at: SNAPSHOT_AT, snapshot_id: 103 }],
@@ -100,6 +102,7 @@ function createTransferItem(overrides: Partial<TransferReviewItem> = {}): Transf
     conflicts: [{ account_id: 1, snapshot_id: 101, points: 84200, balance_as_of: SNAPSHOT_AT }],
     allowed_actions: ["missing", "already_counted", "dismiss"],
     resolution: null,
+    previous_resolutions: [],
     request: {
       from_account_id: 1,
       to_account_id: 4,
@@ -132,6 +135,7 @@ function createLedgerEvent(overrides: Partial<LedgerEventRead> = {}): LedgerEven
     reverses_event_id: null,
     snapshot_id: 200,
     review_item_id: 6,
+    review_resolution_id: 1,
     ...overrides,
   };
 }
@@ -145,6 +149,7 @@ function resolved(item: ReviewItemRead, overrides: Partial<NonNullable<ReviewIte
     allowed_actions: [],
     preview: null,
     resolution: {
+      id: 1,
       action,
       resolved_at: "2026-12-15T17:00:00Z",
       snapshot_id: null,

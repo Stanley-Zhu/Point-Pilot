@@ -202,6 +202,7 @@ def test_adjust_is_a_reconciliation_adjust_linked_to_the_snapshot(client: TestCl
         "reverses_event_id": None,
         "snapshot_id": recorded["snapshot"]["id"],
         "review_item_id": None,
+        "review_resolution_id": None,
     }
 
 

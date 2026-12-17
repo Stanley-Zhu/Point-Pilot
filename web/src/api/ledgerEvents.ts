@@ -39,8 +39,10 @@ export interface LedgerEventRead {
   transfer_group_id: string | null;
   reverses_event_id: number | null;
   snapshot_id: number | null;
-  /** Set on every event a review item's resolution wrote; undoing any of them undoes them all. */
+  /** Set on every event a review item's resolution wrote, with that resolution's id; undoing any
+   * of them undoes every event of the same resolution (never an earlier resolution's). */
   review_item_id: number | null;
+  review_resolution_id: number | null;
 }
 
 export interface LedgerEventPage {

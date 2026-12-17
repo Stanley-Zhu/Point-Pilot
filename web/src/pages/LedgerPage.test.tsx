@@ -58,6 +58,7 @@ function createEvent(overrides: Partial<LedgerEventRead> = {}): LedgerEventRead 
     reverses_event_id: null,
     snapshot_id: null,
     review_item_id: null,
+    review_resolution_id: null,
     ...overrides,
   };
 }
@@ -73,6 +74,7 @@ function createHeldItem(overrides: Partial<EventReviewItem> = {}): EventReviewIt
     conflicts: [{ account_id: 1, snapshot_id: 101, points: 84200, balance_as_of: "2026-12-10T17:00:00Z" }],
     allowed_actions: ["missing", "already_counted", "dismiss"],
     resolution: null,
+    previous_resolutions: [],
     request: { kind: "earn", points: 100, occurred_at: "2026-12-01T17:00:00Z", source: "manual", note: null },
     preview: { offsets: [] },
     ...overrides,
