@@ -451,6 +451,16 @@ def test_record_transfer_amount_outside_1_to_the_cap_is_rejected(
     )
 
 
+@pytest.mark.parametrize("field", ["points_out", "points_in", "bonus_percent"])
+def test_record_transfer_amount_given_as_a_bool_is_rejected(
+    db: Session, account: Account, other_account: Account, field: str
+) -> None:
+    # Strict typing: otherwise True would pass as 1 point or a 1% bonus.
+    assert_transfer_rejected(
+        db, other_account, account, f"{field}: Input should be a valid integer", **{field: True}
+    )
+
+
 @pytest.mark.parametrize("opened_late", ["from", "to"])
 def test_record_transfer_before_either_accounts_opened_on_adds_neither_leg(
     db: Session, account: Account, other_account: Account, opened_late: str
