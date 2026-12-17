@@ -451,6 +451,11 @@ def _check_undone(db: Session, item: ReviewItem, current: ReviewResolution) -> N
         raise AlreadyResolvedError(
             f"Review item {item.id} has already been {status_of(current)}."
         )
+    # Advice that only makes sense for a resolution undone not at all: a partly undone one
+    # can't be finished through the API, since undo would refuse its reversed events. That state
+    # is unreachable today (reverse_operation always reverses a whole resolution), and the
+    # planned follow-up making the record_* functions private keeps any other writer from
+    # reversing one event alone.
     live = ", ".join(
         f"event {event.id} on account {event.account_id}"
         for event in events
@@ -536,7 +541,8 @@ def _resolve_snapshot(
         source="reconciliation",
         # The snapshot's own adjust, the first time. A re-decision's can't claim it:
         # uq_ledger_events_snapshot_id allows one adjust per snapshot, and the first one, though
-        # undone, still holds it.
+        # undone, still holds it. The snapshot list finds it through the resolution instead
+        # (routes/balance_snapshots._adjust_for_snapshot), so adjust_reversed stays right.
         snapshot_id=snapshot.id if stored is None else None,
         **_links(item, resolution),
     )

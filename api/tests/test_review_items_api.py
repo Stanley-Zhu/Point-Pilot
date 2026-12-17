@@ -960,6 +960,80 @@ def test_redecided_history_writes_nothing_new(client: TestClient, db: Session) -
     assert balance_on(db, account_id, BETWEEN) == 5_000
 
 
+def stored_snapshot_read(client: TestClient, account_id: int, snapshot_id: int) -> dict[str, Any]:
+    snapshots = client.get(f"/api/v1/accounts/{account_id}/snapshots").json()["snapshots"]
+    return next(s for s in snapshots if s["id"] == snapshot_id)
+
+
+def test_redecided_adjust_puts_the_stored_snapshots_adjust_back_in_force(
+    client: TestClient,
+) -> None:
+    account_id, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+
+    second = resolved(client, item["id"], "adjust")["resolution"]
+
+    stored = stored_snapshot_read(client, account_id, first["snapshot_id"])
+    assert (stored["adjust_reversed"], stored["adjust_event_id"]) == (
+        False,
+        second["events"][0]["id"],
+    )
+
+
+def test_undoing_a_redecided_adjust_marks_the_stored_snapshots_adjust_reversed_again(
+    client: TestClient,
+) -> None:
+    account_id, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+    second = resolved_then_undone(client, item, "adjust")
+
+    stored = stored_snapshot_read(client, account_id, first["snapshot_id"])
+
+    assert (stored["adjust_reversed"], stored["adjust_event_id"]) == (
+        True,
+        second["events"][0]["id"],
+    )
+
+
+def test_redecided_history_leaves_the_stored_snapshots_adjust_reversed(client: TestClient) -> None:
+    account_id, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+
+    resolved(client, item["id"], "history")
+
+    stored = stored_snapshot_read(client, account_id, first["snapshot_id"])
+    assert (stored["adjust_reversed"], stored["adjust_event_id"]) == (
+        True,
+        first["events"][0]["id"],
+    )
+
+
+def test_redecided_adjust_leaves_the_later_snapshot_unflagged(client: TestClient) -> None:
+    account_id, item = held_older_snapshot(client)
+    latest = client.get(f"/api/v1/accounts/{account_id}/snapshots").json()["snapshots"][0]
+    resolved_then_undone(client, item, "adjust")
+
+    resolved(client, item["id"], "adjust")
+
+    after = stored_snapshot_read(client, account_id, latest["id"])
+    assert (after["adjust_event_id"], after["adjust_reversed"]) == (None, False)
+
+
+def test_undone_missing_transfer_redecided_as_already_counted_keeps_balances_right(
+    client: TestClient, db: Session
+) -> None:
+    chase, hyatt, item = held_transfer_behind_the_source(client)
+    first = resolved(client, item["id"], "missing")["resolution"]
+    assert (points_of(client, chase), points_of(client, hyatt)) == (6_000, 2_000)
+    undo(client, first)
+    assert (points_of(client, chase), points_of(client, hyatt)) == (8_000, 0)
+
+    resolved(client, item["id"], "already_counted")
+
+    assert (points_of(client, chase), points_of(client, hyatt)) == (8_000, 2_000)
+    assert (balance_on(db, chase, BETWEEN), balance_on(db, hyatt, BETWEEN)) == (8_000, 2_000)
+
+
 def test_reopened_snapshot_item_no_longer_offers_dismiss(client: TestClient) -> None:
     _, item = held_older_snapshot(client)
     resolved_then_undone(client, item, "adjust")
