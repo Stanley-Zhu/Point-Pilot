@@ -11,3 +11,7 @@ docs/*
 
 node_modules
 .idea
+
+# gitnexus files
+.mcp.json
+AGENTS.md
