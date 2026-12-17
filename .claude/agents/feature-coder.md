@@ -38,11 +38,16 @@ features belong to `ui-coder`, apart from the API mirrors noted below.
   report why.
 - If you changed `web/` (the API mirrors or sample data), also run `npm run lint`, `npm test`
   and `npm run build` from `web/`, and only finish when all three pass.
-- Commit on the current branch with a clear, descriptive message.
+- For a new feature, create `feature/<name>` from `main` first (`git switch -c feature/<name> main`),
+  then commit on it with a clear, descriptive message. For review fixes, commit on the branch
+  already checked out.
 
 ## Never
 
-- Push, open a PR, switch or create branches, or touch `main`. The orchestrator owns those.
+- Push, open a PR, switch to a branch other than your own feature branch, or touch `main`. The
+  orchestrator owns pushing and the PR.
+- Work on one feature branch at a time. Don't create or switch to another feature branch while
+  one is open and unmerged, unless Stanley directs it.
 - Edit an applied Liquibase changeset.
 - Read, print or copy `api/.env` or any other secrets file.
 
