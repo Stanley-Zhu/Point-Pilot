@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { sampleBalances } from "./sampleBalances";
 import { sampleEvents, sampleEventsPage } from "./sampleEvents";
 import { samplePrograms } from "./samplePrograms";
+import { REVIEW_ACTIONS_BY_KIND } from "./reviewItems";
+import { sampleBalanceAt, sampleReviewItem, sampleReviewItemsPage } from "./sampleReviewItems";
 
 describe("sample data", () => {
   it("lists sample programs by name, as GET /api/v1/programs does", () => {
@@ -48,5 +50,63 @@ describe("sample data", () => {
 
   it("reports an unknown sample account as not found", () => {
     expect(() => sampleEventsPage(99, null, 25)).toThrow(/404/);
+  });
+
+  it("has pending sample review items of every kind, each offering its kind's actions", () => {
+    const pending = sampleReviewItemsPage("pending", null, 25).review_items;
+
+    expect(new Set(pending.map((i) => i.kind))).toEqual(new Set(["snapshot", "event", "transfer"]));
+    for (const item of pending) {
+      expect([item.id, item.allowed_actions]).toEqual([item.id, REVIEW_ACTIONS_BY_KIND[item.kind]]);
+      expect(item.resolution).toBeNull();
+    }
+  });
+
+  it("filters the sample review items by status, as GET /api/v1/review-items does", () => {
+    const all = sampleReviewItemsPage("all", null, 25).review_items;
+
+    const byStatus = (["pending", "resolved", "dismissed"] as const).flatMap(
+      (status) => sampleReviewItemsPage(status, null, 25).review_items
+    );
+
+    const ascending = (ids: number[]) => [...ids].sort((a, b) => a - b);
+    expect(ascending(byStatus.map((i) => i.id))).toEqual(ascending(all.map((i) => i.id)));
+    expect(all.map((i) => i.id)).toEqual([...all.map((i) => i.id)].sort((a, b) => b - a));
+  });
+
+  it("names each sample review item's accounts as the sample balances do", () => {
+    const balances = new Map(sampleBalances().accounts.map((a) => [a.account_id, a]));
+
+    for (const item of sampleReviewItemsPage("all", null, 25).review_items) {
+      for (const a of item.accounts) {
+        expect(a.program_name).toBe(balances.get(a.account_id)?.program_name);
+      }
+    }
+  });
+
+  it("previews each pending sample snapshot's gap against the sample ledger", () => {
+    const pending = sampleReviewItemsPage("pending", null, 25).review_items;
+
+    for (const item of pending) {
+      if (item.kind !== "snapshot") continue;
+      const accountId = item.accounts[0].account_id;
+      const ledger = sampleBalanceAt(accountId, item.request.balance_as_of);
+      expect(item.preview).toMatchObject({ ledger_points: ledger, gap: item.request.points - ledger });
+    }
+  });
+
+  it("holds each sample conflict's snapshot at the sample ledger's balance on its date", () => {
+    for (const item of sampleReviewItemsPage("all", null, 25).review_items) {
+      for (const c of item.conflicts) {
+        expect([c.snapshot_id, sampleBalanceAt(c.account_id, c.balance_as_of)]).toEqual([
+          c.snapshot_id,
+          c.points,
+        ]);
+      }
+    }
+  });
+
+  it("reports an unknown sample review item as not found", () => {
+    expect(() => sampleReviewItem(99)).toThrow(/404/);
   });
 });
