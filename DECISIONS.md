@@ -102,3 +102,25 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
 - 2026-12-15: Snapshot `external_ref` has no uniqueness rule yet; add one (likely
   `(account_id, source, external_ref)`) before Phase 1b email ingestion. Why: manual snapshots
   don't need it, and the right key depends on how the email worker dedupes.
+- 2026-12-16: CSV import, and any other bulk event entry, is a future enhancement, not part of
+  Phase 1a. Why: most of Stanley's programs offer no clean points-activity export, and opening
+  balances entered once (as adjusts or snapshots) plus Gmail ingestion cover the Phase 1 goal.
+- 2026-12-16: A write dated behind an account's latest snapshot is held in a review queue (202)
+  instead of written or rejected: a snapshot older than the latest one, and a manual event or
+  transfer dated at or before the latest snapshot on any account it touches. Stanley resolves
+  each on its own Review screen. Why: the snapshot already counted (or closed) that period, so
+  writing it straight away double-counts or rewrites history, and only he knows which applies.
+- 2026-12-16: Resolutions: an older snapshot is `adjust` (store it; +gap at its date, −gap at the
+  next later snapshot, so history is corrected and the current balance is unchanged), `history`
+  (store the snapshot only) or `dismiss`; a backdated event or transfer is `missing` (record as
+  asked; balances change), `already_counted` (record it plus an offsetting adjust at the first
+  snapshot at or after its date on each account that counted it; current balance unchanged) or
+  `dismiss`. Everything one resolution writes is one undoable operation. Why: the three cases
+  Stanley sees in practice: a gap in history, a record worth keeping, or a mistake.
+- 2026-12-16: Offsets and −gap adjusts land at the first later snapshot, even one logged as
+  `history` or whose adjust was undone. Why: a `history` snapshot is still a correct point in
+  time, and the rule stays simple to explain.
+- 2026-12-16: The hold-for-review check must not be skippable: make the `submit_*` functions the
+  only public write API (the `record_*` functions private) in a follow-up PR, before Phase 1b.
+  Why: a CSV importer or email worker calling `record_event` directly would double-count behind
+  a snapshot.

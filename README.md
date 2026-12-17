@@ -132,8 +132,6 @@ Every path is under `/api/v1`, including `/health` and the docs; nothing is serv
 | `GET /api/v1/review-items/{id}` | One review item, in the same shape (404 if it does not exist) |
 | `POST /api/v1/review-items/{id}/resolution` | Resolve a pending item with `{"action": ...}`, writing what the action calls for in one transaction, as one undoable operation; returns 201 with the item. Snapshot items take `adjust`, `history` or `dismiss`; event and transfer items take `missing`, `already_counted` or `dismiss` (see [Review queue](#review-queue)). The held request is checked again first (404 if the item does not exist; 422 for an action that doesn't fit its kind, or a request that now breaks a rule, and the item stays pending: for example a transfer the source balance no longer covers, checked for `missing`, and for `already_counted` unless a snapshot on the source account already counted it; 409 if it is already resolved or dismissed, which the database allows only once) |
 
-The rest of the Phase 1a endpoints (CSV import) are planned.
-
 ### Review queue
 
 A snapshot records what the program reported, and its reconciliation adjust brought the ledger in line with it. A write dated behind it would either count again what the program already counted or rewrite history the snapshot closed, so three endpoints hold such a request instead of writing it, answering **202 Accepted** with the review item rather than 201:
@@ -158,7 +156,8 @@ Every event one resolution writes carries its `review_item_id`, so undoing any o
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| 1a | Manual entry and CSV import, snapshot reconciliation, dashboard and ledger screens | In progress |
+| 1a | Manual entry, snapshot reconciliation and its review queue, dashboard, ledger and review screens | In progress |
 | 1b | Gmail ingestion with Claude extraction, Redis + RQ worker, email review queue | Planned |
 | 2 | Trip planner: code-scored options, Claude ranking with a code fallback | Planned |
 | 3 | Alerts for expirations, reconciliation gaps and transfer bonuses | Planned |
+| Future | CSV import and any other bulk event entry | Not scheduled |
