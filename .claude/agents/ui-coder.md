@@ -43,11 +43,14 @@ set of review fixes) on the branch that is already checked out, then commit it.
 
 - Run `npm run lint`, `npm test` and `npm run build` from `web/`. Only finish when all three
   pass. If you cannot get them green, do not commit; stop and report why.
-- Commit on the current branch with a clear, descriptive message.
+- For a new feature, create `feature/<name>` from `main` first (`git switch -c feature/<name> main`),
+  then commit on it with a clear, descriptive message. For review fixes, commit on the branch
+  already checked out.
 
 ## Never
 
-- Push, open a PR, switch or create branches, or touch `main`. The orchestrator owns those.
+- Push, open a PR, switch to a branch other than your own feature branch, or touch `main`. The
+  orchestrator owns pushing and the PR.
 - Change the Python API in the repo-root `api/`. If the UI needs an API change, stop and
   report what it needs. The TypeScript mirrors under `web/src/api/` are yours to edit.
 - Read, print or copy `.env` files or any other secrets file.

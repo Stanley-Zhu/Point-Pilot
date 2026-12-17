@@ -34,10 +34,12 @@ Web tests run from `web/` with `npm test` (Vitest); CI runs them in the `tests` 
 
 ## Required workflow for every feature
 
-The main session acts as orchestrator: it owns branching, pushing, the PR and the merge.
-Subagents never push, open PRs or switch branches.
+The main session acts as orchestrator: it owns pushing, the PR and the merge. The coding
+subagent creates the feature branch and commits to it. Subagents never push, open PRs or
+switch to another branch.
 
-1. The orchestrator creates a new `feature/<name>` branch from `main`.
+1. The coding subagent creates a new `feature/<name>` branch from `main` before its first
+   commit, and works only on that branch. Local work is never pushed by a subagent.
 2. The coding subagent implements the change, with tests, and commits it on the feature
    branch: `feature-coder` (`.claude/agents/feature-coder.md`) for API (`api/`) work,
    `ui-coder` (`.claude/agents/ui-coder.md`) for web (`web/`) work. For a change spanning
