@@ -36,7 +36,8 @@ Web tests run from `web/` with `npm test` (Vitest); CI runs them in the `tests` 
 
 The main session acts as orchestrator: it owns pushing, the PR and the merge. The coding
 subagent creates the feature branch and commits to it. Subagents never push, open PRs or
-switch to another branch.
+switch to another branch. Work on one feature branch at a time: a coding agent does not start
+another feature branch while one is open and unmerged, unless Stanley directs it.
 
 1. The coding subagent creates a new `feature/<name>` branch from `main` before its first
    commit, and works only on that branch. Local work is never pushed by a subagent.

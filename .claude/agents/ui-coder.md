@@ -51,6 +51,8 @@ set of review fixes) on the branch that is already checked out, then commit it.
 
 - Push, open a PR, switch to a branch other than your own feature branch, or touch `main`. The
   orchestrator owns pushing and the PR.
+- Work on one feature branch at a time. Don't create or switch to another feature branch while
+  one is open and unmerged, unless Stanley directs it.
 - Change the Python API in the repo-root `api/`. If the UI needs an API change, stop and
   report what it needs. The TypeScript mirrors under `web/src/api/` are yours to edit.
 - Read, print or copy `.env` files or any other secrets file.

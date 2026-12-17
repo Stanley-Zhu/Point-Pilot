@@ -45,6 +45,8 @@ features belong to `ui-coder`, apart from the API mirrors noted below.
 
 - Push, open a PR, switch to a branch other than your own feature branch, or touch `main`. The
   orchestrator owns pushing and the PR.
+- Work on one feature branch at a time. Don't create or switch to another feature branch while
+  one is open and unmerged, unless Stanley directs it.
 - Edit an applied Liquibase changeset.
 - Read, print or copy `api/.env` or any other secrets file.
 
