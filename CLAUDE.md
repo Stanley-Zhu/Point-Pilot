@@ -30,6 +30,15 @@ API tests use TestClient with small `create...` helpers, one behavior per test, 
 names, and blank lines between arrange, act and assert.
 Web tests run from `web/` with `npm test` (Vitest); CI runs them in the `tests` job too.
 
+What to test, in this order:
+1. Critical behavior: points math, ledger invariants, constraints, and the status codes and
+   shapes the web relies on.
+2. Edge cases: bounds, empty input, unknown ids, closed accounts, negative balances.
+3. Then look for gaps, and add a test only where a real bug could hide.
+
+Don't test trivial behavior: framework or library code, constants, plain getters, shapes the
+type checker already enforces, or a mock returning what the test just gave it.
+
 ## Required workflow for every feature
 
 The main session acts as orchestrator: it owns branching, pushing, the PR and the merge.
