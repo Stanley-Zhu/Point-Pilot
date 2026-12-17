@@ -419,15 +419,22 @@ def _resolve_event(db: Session, item: ReviewItem, action: str) -> ReviewResoluti
 
 
 def _resolve_transfer(db: Session, item: ReviewItem, action: str) -> ReviewResolution:
-    """As _resolve_event, for both legs. `missing` spends the points now, so the source balance
-    must still cover points_out; `already_counted` spends nothing now (the offsets put the
-    points back on every account a snapshot already counted it on), so it isn't checked."""
+    """As _resolve_event, for both legs. The source balance must still cover points_out unless
+    the transfer already left it in a snapshot: always for `missing`, which spends the points
+    now, and for `already_counted` when the source account has no snapshot at or after
+    occurred_at (only the destination's snapshot counted it), since its out leg then gets no
+    offset and does spend the points now. With a source offset the balance isn't checked: the
+    offset puts the points back, so the current balance doesn't change."""
     if item.to_account_id is None:
         raise LedgerRuleError(f"Review item {item.id} has no to_account_id.")
     from_account = db.get_one(Account, item.account_id)
     to_account = db.get_one(Account, item.to_account_id)
     held = HeldTransfer.model_validate(item.request)
     lock_accounts(db, from_account, to_account)
+    legs = [(from_account, -held.points_out), (to_account, held.points_in)]
+    # Built first, since whether the source balance is checked depends on them.
+    offsets = _build_offsets(db, item, legs, held, action)
+    source_offset = any(offset.account_id == from_account.id for offset in offsets)
     transfer = _build_transfer(
         db,
         from_account,
@@ -438,11 +445,9 @@ def _resolve_transfer(db: Session, item: ReviewItem, action: str) -> ReviewResol
         source=held.source,
         note=held.note,
         bonus_percent=held.bonus_percent,
-        check_balance=action == "missing",
+        check_balance=not source_offset,
         review_item_id=item.id,
     )
-    legs = [(from_account, -held.points_out), (to_account, held.points_in)]
-    offsets = _build_offsets(db, item, legs, held, action)
     resolution = _add_resolution(db, item, action)
     db.add_all([transfer.out_leg, transfer.in_leg, *offsets])
     return resolution

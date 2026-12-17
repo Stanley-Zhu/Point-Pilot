@@ -667,6 +667,22 @@ def test_already_counted_transfer_needs_no_balance_now(client: TestClient) -> No
     assert response.status_code == 201, response.text
 
 
+def test_already_counted_transfer_held_by_the_destination_only_needs_the_source_balance(
+    client: TestClient,
+) -> None:
+    chase, hyatt = create_pair(client)
+    create_snapshot(client, hyatt, 0)
+    item = held(post_transfer(client, chase, hyatt, 8_000))
+    create_event(client, chase, -9_000, kind="burn", occurred_at=AFTER)
+
+    response = resolve(client, item["id"], "already_counted")
+
+    assert response.status_code == 422
+    assert "balance, 1000" in response.json()["detail"]
+    assert get_item(client, item["id"])["status"] == "pending"
+    assert points_of(client, chase) == 1_000
+
+
 def test_transfer_from_an_account_closed_since_is_unprocessable(
     client: TestClient, db: Session
 ) -> None:
