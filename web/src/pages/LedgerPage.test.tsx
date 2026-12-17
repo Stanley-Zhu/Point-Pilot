@@ -689,6 +689,29 @@ describe("LedgerPage undo", () => {
     expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/Both legs are reversed, on both accounts/);
   });
 
+  it("warns that undoing an event from a review decision reverses everything that decision wrote", async () => {
+    mockApi({ pages: onePage(createEvent({ kind: "adjust", points: -1200, review_item_id: 7 })) });
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderAt("/accounts/1");
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Undo/ }));
+
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toBe(
+      "Undo this review decision? Every event it wrote is reversed, on every account it touched, " +
+        "not just this one. The originals stay in the ledger, and the review item stays resolved."
+    );
+  });
+
+  it("treats a transfer leg written by a review decision as part of that decision", async () => {
+    mockApi({ pages: onePage(createEvent({ kind: "transfer_out", points: -20000, review_item_id: 7 })) });
+    vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderAt("/accounts/1");
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Undo/ }));
+
+    expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/^Undo this review decision\?/);
+  });
+
   it("refetches the events and balances after an undo", async () => {
     const fetchMock = mockApi({ post: json({ reversals: [createEvent({ id: 2, kind: "reversal" })] }, 201) });
     vi.spyOn(window, "confirm").mockReturnValue(true);

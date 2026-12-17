@@ -295,7 +295,14 @@ function undoErrorText(error: unknown): string {
 }
 
 function confirmText(event: LedgerEventRead): string {
-  // Undo reverses the whole operation, so a transfer leg takes its other leg with it.
+  // Undo reverses the whole operation. A review decision is the widest one: it can include a
+  // transfer's legs and offset adjusts on other accounts, so it is checked first.
+  if (event.review_item_id !== null) {
+    return (
+      "Undo this review decision? Every event it wrote is reversed, on every account it touched, " +
+      "not just this one. The originals stay in the ledger, and the review item stays resolved."
+    );
+  }
   return isTransferLeg(event)
     ? "Undo this transfer? Both legs are reversed, on both accounts. The originals stay in the ledger."
     : `Undo this ${describeEvent(event)}? A reversal is added; the original stays in the ledger.`;
