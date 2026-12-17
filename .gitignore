@@ -8,3 +8,6 @@ docs/*
 # Secrets
 .env
 *.local
+
+node_modules
+.idea
