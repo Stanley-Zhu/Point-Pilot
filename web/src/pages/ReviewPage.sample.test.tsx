@@ -58,6 +58,18 @@ describe("ReviewPage with sample data", () => {
     expect(await screen.findByRole("link", { name: "Review (5)" })).toBeTruthy();
   });
 
+  it("shows the re-opened sample item back in the queue, with its undone earlier decision", async () => {
+    renderAt("/review");
+
+    const card = await screen.findByRole("article", { name: "Backdated earn on Marriott Bonvoy" });
+    expect(within(card).getByText("Back in the queue")).toBeTruthy();
+    const previous = within(card).getByRole("region", { name: "Previous decisions" });
+    expect(previous.textContent).toMatch(
+      /^Previous decisionsUndone Added as missing from the balance on .*\. It wrote 1 ledger event, since undone:Earn of \+2,000 points on Marriott Bonvoy, dated /
+    );
+    expect(within(card).queryAllByRole("button")).toHaveLength(0);
+  });
+
   it("shows the sample decided items under All", async () => {
     renderAt("/review?status=all");
 

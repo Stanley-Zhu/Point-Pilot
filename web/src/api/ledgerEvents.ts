@@ -125,8 +125,9 @@ export async function reverseEvent(accountId: number, eventId: number): Promise<
 
 /*
  * Every events query is invalidated, not just this account's: undoing a transfer also reverses
- * its leg on the other account. Balances change with any write, and a new event may have been
- * held for review instead.
+ * its leg on the other account. Balances change with any write; a new event may have been held
+ * for review instead, and undoing a review decision puts its item back in the pending queue (the
+ * nav's count and the Review page).
  */
 function useInvalidateLedger() {
   const queryClient = useQueryClient();
