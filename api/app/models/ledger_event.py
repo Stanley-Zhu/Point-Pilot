@@ -3,7 +3,14 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, Identity, UniqueConstraint, func
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Identity,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -39,6 +46,13 @@ class LedgerEvent(Base):
         # Re-syncs and re-imports are idempotent. Postgres treats NULLs as distinct,
         # so events without an external_ref never conflict.
         UniqueConstraint("source", "external_ref"),
+        # The resolution that wrote the event, which must be one of review_item_id's. MATCH
+        # FULL: both are set, or neither.
+        ForeignKeyConstraint(
+            ["review_resolution_id", "review_item_id"],
+            ["review_resolutions.id", "review_resolutions.review_item_id"],
+            match="FULL",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
@@ -60,8 +74,8 @@ class LedgerEvent(Base):
     snapshot_id: Mapped[int | None] = mapped_column(
         ForeignKey("balance_snapshots.id"), unique=True
     )
-    # Set on every event a review item's resolution wrote; undo reverses them together. It
-    # references the resolution, so only a resolved item can have events.
-    review_item_id: Mapped[int | None] = mapped_column(
-        ForeignKey("review_resolutions.review_item_id"), index=True
-    )
+    # Set on every event a review item's resolution wrote, with that resolution's id; undo
+    # reverses every event of the resolution together. An item decided again after an undo has
+    # events from several resolutions, so undo groups by review_resolution_id, not the item.
+    review_item_id: Mapped[int | None] = mapped_column(index=True)
+    review_resolution_id: Mapped[int | None] = mapped_column(index=True)

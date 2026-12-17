@@ -4,7 +4,9 @@ resolve it.
 POST /accounts/{id}/snapshots, POST /accounts/{id}/events and POST /transfers hold a request
 dated behind an account's latest snapshot instead of writing it, and answer 202 with the item
 (held_response, below). Items are never edited or deleted: resolving one adds a resolution, and
-whatever it writes goes through app.review_queue.resolve and the ledger's write path.
+whatever it writes goes through app.review_queue.resolve and the ledger's write path. Once every
+event of an item's resolution has been undone, the item is pending again and can be resolved
+anew; each earlier resolution stays on the item, in previous_resolutions.
 """
 
 from typing import Annotated, Any
@@ -13,9 +15,9 @@ from fastapi import APIRouter, HTTPException, Path, Query, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from psycopg import errors
-from sqlalchemy import select, tuple_
+from sqlalchemy import ColumnElement, and_, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.db import DbSession
 from app.ledger import LedgerRuleError
@@ -29,11 +31,13 @@ from app.models import (
 )
 from app.pagination import BIGINT_MAX, decode_cursor, encode_cursor
 from app.review_queue import (
-    ACTIONS_BY_KIND,
     AlreadyResolvedError,
     HeldEvent,
     HeldSnapshot,
     HeldTransfer,
+    allowed_actions,
+    as_held,
+    is_undone,
     offsets_for,
     resolve,
     snapshot_gap,
@@ -87,20 +91,22 @@ def read_review_items(
     Previews are computed per pending item, from the ledger as it is now.
     """
     item_ids = [item.id for item in items]
-    resolutions = {
-        resolution.review_item_id: resolution
-        for resolution in db.scalars(
-            select(ReviewResolution).where(ReviewResolution.review_item_id.in_(item_ids))
-        )
-    }
+    resolutions: dict[int, list[ReviewResolution]] = {}
+    # In id order, which is the order they were decided in: each supersedes an earlier one.
+    for resolution in db.scalars(
+        select(ReviewResolution)
+        .where(ReviewResolution.review_item_id.in_(item_ids))
+        .order_by(ReviewResolution.id)
+    ):
+        resolutions.setdefault(resolution.review_item_id, []).append(resolution)
     events: dict[int, list[LedgerEvent]] = {}
     for event in db.scalars(
         select(LedgerEvent)
         .where(LedgerEvent.review_item_id.in_(item_ids))
         .order_by(LedgerEvent.id)
     ):
-        # The query only returns events with a review_item_id.
-        events.setdefault(event.review_item_id or 0, []).append(event)
+        # The query only returns events with a review_resolution_id (set with review_item_id).
+        events.setdefault(event.review_resolution_id or 0, []).append(event)
     reversed_ids = set(
         db.scalars(
             select(LedgerEvent.reverses_event_id).where(
@@ -131,6 +137,11 @@ def read_review_items(
         for item in items
         for snapshot_id in (item.held_by_snapshot_id, item.to_held_by_snapshot_id)
         if snapshot_id is not None
+    } | {
+        resolution.snapshot_id
+        for group in resolutions.values()
+        for resolution in group
+        if resolution.snapshot_id is not None
     }
     snapshots = {
         snapshot.id: snapshot
@@ -139,10 +150,27 @@ def read_review_items(
         )
     }
 
+    def read_resolution(resolution: ReviewResolution, stored_id: int | None) -> ResolutionRead:
+        written = events.get(resolution.id, [])
+        return ResolutionRead(
+            id=resolution.id,
+            action=resolution.action,  # type: ignore[arg-type]  # ck_review_resolutions_action
+            resolved_at=resolution.resolved_at,
+            # A re-decision reuses the snapshot the first resolution stored; dismiss has none.
+            snapshot_id=stored_id if resolution.action in ("adjust", "history") else None,
+            events=[LedgerEventRead.model_validate(event) for event in written],
+            events_reversed=is_undone(written, reversed_ids),
+        )
+
     reads = []
     for item in items:
-        resolution = resolutions.get(item.id)
-        item_events = events.get(item.id, [])
+        history = resolutions.get(item.id, [])
+        # The one no other supersedes, as in app.review_queue.current_resolution.
+        superseded = {r.supersedes_resolution_id for r in history}
+        current = next((r for r in history if r.id not in superseded), None)
+        undone = current is not None and is_undone(events.get(current.id, []), reversed_ids)
+        in_force = current if current is not None and not undone else None
+        stored_id = next((r.snapshot_id for r in history if r.snapshot_id is not None), None)
         account_ids_of_item = [item.account_id] + (
             [item.to_account_id] if item.to_account_id is not None else []
         )
@@ -162,36 +190,40 @@ def read_review_items(
         ]
         common = {
             "id": item.id,
-            "status": status_of(resolution),
+            "status": status_of(current, undone),
             "created_at": item.created_at,
             "accounts": [accounts[account_id] for account_id in account_ids_of_item],
             "conflicts": conflicts,
-            "allowed_actions": list(ACTIONS_BY_KIND[item.kind]) if resolution is None else [],
-            "resolution": (
-                ResolutionRead(
-                    action=resolution.action,  # type: ignore[arg-type]  # ck_review_resolutions_action
-                    resolved_at=resolution.resolved_at,
-                    snapshot_id=resolution.snapshot_id,
-                    events=[LedgerEventRead.model_validate(event) for event in item_events],
-                    events_reversed=any(event.id in reversed_ids for event in item_events),
-                )
-                if resolution is not None
-                else None
+            "allowed_actions": (
+                list(allowed_actions(item.kind, stored_id)) if in_force is None else []
             ),
+            "resolution": read_resolution(in_force, stored_id) if in_force is not None else None,
+            "previous_resolutions": [
+                read_resolution(resolution, stored_id)
+                for resolution in history
+                if resolution is not in_force
+            ],
         }
-        reads.append(_read_by_kind(db, item, common, pending=resolution is None))
+        stored = snapshots[stored_id] if stored_id is not None else None
+        reads.append(_read_by_kind(db, item, common, pending=in_force is None, stored=stored))
     return reads
 
 
 def _read_by_kind(
-    db: Session, item: ReviewItem, common: dict[str, Any], *, pending: bool
+    db: Session,
+    item: ReviewItem,
+    common: dict[str, Any],
+    *,
+    pending: bool,
+    stored: BalanceSnapshot | None,
 ) -> SnapshotReviewItemRead | EventReviewItemRead | TransferReviewItemRead:
     account = db.get_one(Account, item.account_id)
     if item.kind == "snapshot":
         held_snapshot = HeldSnapshot.model_validate(item.request)
         snapshot_preview = None
         if pending:
-            gap = snapshot_gap(db, account, held_snapshot)
+            # Against the stored snapshot once there is one, as a re-decision's adjust would be.
+            gap = snapshot_gap(db, account, as_held(stored) if stored else held_snapshot)
             snapshot_preview = SnapshotPreviewRead(
                 ledger_points=gap.ledger_points,
                 gap=gap.gap,
@@ -254,26 +286,54 @@ def list_review_items(
     Keyset paging on (created_at, id), the same envelope and cursor as the events list.
     """
     after = decode_cursor(cursor) if cursor is not None else None
+    current = aliased(ReviewResolution)
+    later = aliased(ReviewResolution)
     query = (
         select(ReviewItem)
-        .outerjoin(ReviewResolution, ReviewResolution.review_item_id == ReviewItem.id)
+        # The item's current resolution: the one no later resolution supersedes, if any.
+        .outerjoin(
+            current,
+            and_(
+                current.review_item_id == ReviewItem.id,
+                ~select(later.id).where(later.supersedes_resolution_id == current.id).exists(),
+            ),
+        )
         .order_by(ReviewItem.created_at.desc(), ReviewItem.id.desc())
         # One extra row says whether another page exists, without a COUNT.
         .limit(limit + 1)
     )
+    undone = _all_events_undone(current)
     if status_filter == "pending":
-        query = query.where(ReviewResolution.review_item_id.is_(None))
+        query = query.where(or_(current.id.is_(None), undone))
     elif status_filter == "dismissed":
-        query = query.where(ReviewResolution.action == "dismiss")
+        # Dismiss writes nothing, so a dismissal is never undone.
+        query = query.where(current.action == "dismiss")
     elif status_filter == "resolved":
-        # A pending item's action is NULL, which <> leaves out too.
-        query = query.where(ReviewResolution.action != "dismiss")
+        # A never-resolved item's action is NULL, which <> leaves out too.
+        query = query.where(current.action != "dismiss", ~undone)
     if after is not None:
         query = query.where(tuple_(ReviewItem.created_at, ReviewItem.id) < after)
     items = list(db.scalars(query))
     page = items[:limit]
     next_cursor = encode_cursor(page[-1].created_at, page[-1].id) if len(items) > limit else None
     return ReviewItemPage(review_items=read_review_items(db, page), next_cursor=next_cursor)
+
+
+def _all_events_undone(resolution: type[ReviewResolution]) -> ColumnElement[bool]:
+    """SQL for app.review_queue.is_undone: the resolution wrote at least one event, and every
+    one of them has a reversal."""
+    written = aliased(LedgerEvent)
+    live = aliased(LedgerEvent)
+    reversal = aliased(LedgerEvent)
+    return and_(
+        select(written.id).where(written.review_resolution_id == resolution.id).exists(),
+        ~select(live.id)
+        .where(
+            live.review_resolution_id == resolution.id,
+            ~select(reversal.id).where(reversal.reverses_event_id == live.id).exists(),
+        )
+        .exists(),
+    )
 
 
 @router.get("/{item_id}", response_model=ReviewItemRead)
@@ -290,9 +350,10 @@ def get_review_item(item_id: ReviewItemId, db: DbSession) -> Any:
 def resolve_review_item(item_id: ReviewItemId, body: ReviewResolutionCreate, db: DbSession) -> Any:
     """Resolve a pending item with one action, writing what it calls for in one transaction.
 
-    Returns the item, now resolved (or dismissed), with the events its resolution wrote. The held
-    request is checked again first, since its accounts may have changed: a rule it now breaks is
-    a 422 and the item stays pending.
+    Pending includes an item whose last resolution's events have all been undone: the new
+    resolution supersedes it. Returns the item, now resolved (or dismissed), with the events its
+    resolution wrote. The held request is checked again first, since its accounts may have
+    changed: a rule it now breaks is a 422 and the item stays pending.
     """
     item = db.get(ReviewItem, item_id)
     if item is None:
@@ -310,11 +371,12 @@ def resolve_review_item(item_id: ReviewItemId, body: ReviewResolutionCreate, db:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except IntegrityError as exc:
         db.rollback()
-        # The primary key decides, rather than the check in resolve: two resolutions at once
-        # would both pass it, but only one insert wins.
+        # The database decides, rather than the check in resolve: two decisions at once could
+        # both pass it, but only one can be the first resolution, or supersede a given one.
         orig = exc.orig
-        if isinstance(orig, errors.UniqueViolation) and (
-            orig.diag.constraint_name == "pk_review_resolutions"
+        if isinstance(orig, errors.UniqueViolation) and orig.diag.constraint_name in (
+            "uq_review_resolutions_review_item_id_first",
+            "uq_review_resolutions_supersedes_resolution_id",
         ):
             raise HTTPException(
                 status.HTTP_409_CONFLICT, f"Review item {item_id} has already been resolved."

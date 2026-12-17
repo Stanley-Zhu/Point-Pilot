@@ -9,6 +9,7 @@ import type {
   ReviewAccount,
   ReviewItemPage,
   ReviewItemRead,
+  ReviewResolution,
   ReviewStatusFilter,
   SnapshotReviewItem,
   TransferReviewItem,
@@ -66,6 +67,7 @@ function createSnapshotItem(overrides: Partial<SnapshotReviewItem> = {}): Snapsh
     conflicts: [{ account_id: 3, snapshot_id: 103, points: 42650, balance_as_of: SNAPSHOT_AT }],
     allowed_actions: ["adjust", "history", "dismiss"],
     resolution: null,
+    previous_resolutions: [],
     request: { points: 25400, balance_as_of: HELD_AT, source: "manual", external_ref: null },
     preview: { ledger_points: 24000, gap: 1400, next_snapshot_id: 103, next_balance_as_of: SNAPSHOT_AT },
     ...overrides,
@@ -82,6 +84,7 @@ function createEventItem(overrides: Partial<EventReviewItem> = {}): EventReviewI
     conflicts: [{ account_id: 3, snapshot_id: 103, points: 42650, balance_as_of: SNAPSHOT_AT }],
     allowed_actions: ["missing", "already_counted", "dismiss"],
     resolution: null,
+    previous_resolutions: [],
     request: { kind: "earn", points: 1200, occurred_at: HELD_AT, source: "manual", note: "Dining bonus" },
     preview: {
       offsets: [{ account_id: 3, points: -1200, occurred_at: SNAPSHOT_AT, snapshot_id: 103 }],
@@ -100,6 +103,7 @@ function createTransferItem(overrides: Partial<TransferReviewItem> = {}): Transf
     conflicts: [{ account_id: 1, snapshot_id: 101, points: 84200, balance_as_of: SNAPSHOT_AT }],
     allowed_actions: ["missing", "already_counted", "dismiss"],
     resolution: null,
+    previous_resolutions: [],
     request: {
       from_account_id: 1,
       to_account_id: 4,
@@ -132,8 +136,36 @@ function createLedgerEvent(overrides: Partial<LedgerEventRead> = {}): LedgerEven
     reverses_event_id: null,
     snapshot_id: 200,
     review_item_id: 6,
+    review_resolution_id: 1,
     ...overrides,
   };
+}
+
+/** An earlier decision whose events were all undone, as previous_resolutions lists it. */
+function createUndoneResolution(overrides: Partial<ReviewResolution> = {}): ReviewResolution {
+  return {
+    id: 10,
+    action: "missing",
+    resolved_at: "2026-12-14T20:00:00Z", // Dec 14, 2026, 3:00 PM
+    snapshot_id: null,
+    events: [createLedgerEvent({ kind: "earn", points: 1200, source: "manual", snapshot_id: null, review_item_id: 5, review_resolution_id: 10 })],
+    events_reversed: true,
+    ...overrides,
+  };
+}
+
+/** A snapshot item whose first decision (adjust) stored snapshot 200 and was then undone. */
+function createReopenedSnapshotItem(): SnapshotReviewItem {
+  return createSnapshotItem({
+    allowed_actions: ["adjust", "history"],
+    previous_resolutions: [
+      createUndoneResolution({
+        action: "adjust",
+        snapshot_id: 200,
+        events: [createLedgerEvent(), createLedgerEvent({ id: 91, points: -1400, occurred_at: SNAPSHOT_AT })],
+      }),
+    ],
+  });
 }
 
 /** The item as the resolution endpoint returns it once decided. */
@@ -145,6 +177,7 @@ function resolved(item: ReviewItemRead, overrides: Partial<NonNullable<ReviewIte
     allowed_actions: [],
     preview: null,
     resolution: {
+      id: 1,
       action,
       resolved_at: "2026-12-15T17:00:00Z",
       snapshot_id: null,
@@ -535,7 +568,7 @@ describe("ReviewPage resolving", () => {
   it("says on the card when the item was already resolved, with a way to refresh", async () => {
     const fetchMock = mockApi({
       lists: pending(createEventItem()),
-      post: json({ detail: "Review item 5 has already been resolved." }, 409),
+      post: json({}, 409),
     });
     renderAt("/review");
     const card = await cardFor("Backdated earn on Marriott Bonvoy");
@@ -550,6 +583,20 @@ describe("ReviewPage resolving", () => {
     const alert = await within(card).findByRole("alert");
     expect(alert.textContent).toMatch(/^This item was already resolved or discarded, perhaps in another tab\./);
     expect(within(alert).getByRole("button", { name: "Refresh the list" })).toBeTruthy();
+  });
+
+  it("shows the API's message on a 409, naming the events to undo before deciding again", async () => {
+    const detail =
+      "Review item 5 has already been resolved. To decide it again, first undo event 90 on account 3 " +
+      "(undoing one undoes every event of the resolution).";
+    mockApi({ lists: pending(createEventItem()), post: json({ detail }, 409) });
+    renderAt("/review");
+    const card = await cardFor("Backdated earn on Marriott Bonvoy");
+
+    fireEvent.click(actionButton(card, "Missing from balance"));
+
+    const alert = await within(card).findByRole("alert");
+    expect(alert.textContent).toBe(`${detail} Refresh to see what was decided.Refresh the list`);
   });
 
   it("refetches the list when Refresh is pressed after a 409", async () => {
@@ -635,18 +682,49 @@ describe("ReviewPage decided items", () => {
     expect(within(card).getByRole("link", { name: /^Adjust of \+1,200/ }).getAttribute("href")).toBe("/accounts/3");
   });
 
-  it("says when a resolution's events were later undone", async () => {
-    const item = resolved(createEventItem(), {
-      action: "missing",
-      events: [createLedgerEvent({ points: 1200 })],
-      events_reversed: true,
+  it("shows a re-decided item's undone earlier decision before the decision in force", async () => {
+    const item = resolved(createEventItem({ previous_resolutions: [createUndoneResolution()] }), {
+      id: 11,
+      action: "already_counted",
     });
     mockApi({ lists: { resolved: { "": onePage(item) } } });
 
     renderAt("/review?status=resolved");
 
     const card = await cardFor("Backdated earn on Marriott Bonvoy");
-    expect(within(card).getByText(/These events were later undone; the item stays resolved\./)).toBeTruthy();
+    expect(within(card).getAllByRole("region").map((r) => r.querySelector("h3")?.textContent)).toEqual([
+      "Previous decisions",
+      "Decision",
+    ]);
+    expect(within(card).getByRole("region", { name: "Previous decisions" }).textContent).toMatch(
+      /^Previous decisionsUndone Added as missing from the balance on Dec 14, 2026, 3:00 PM\./
+    );
+  });
+
+  it("does not mark a re-decided item as back in the queue, or say it stays resolved", async () => {
+    const item = resolved(createEventItem({ previous_resolutions: [createUndoneResolution()] }), {
+      id: 11,
+      action: "already_counted",
+    });
+    mockApi({ lists: { resolved: { "": onePage(item) } } });
+
+    renderAt("/review?status=resolved");
+
+    const card = await cardFor("Backdated earn on Marriott Bonvoy");
+    expect(within(card).queryByText("Back in the queue")).toBeNull();
+    expect(card.textContent).not.toMatch(/stays resolved/);
+  });
+
+  it("says a re-decided snapshot item kept the snapshot its earlier decision saved", async () => {
+    const item = resolved(createReopenedSnapshotItem(), { id: 11, action: "history", snapshot_id: 200 });
+    mockApi({ lists: { resolved: { "": onePage(item) } } });
+
+    renderAt("/review?status=resolved");
+
+    const decision = within(await cardFor("Older balance for Marriott Bonvoy")).getByRole("region", {
+      name: "Decision",
+    });
+    expect(within(decision).getByText("The snapshot saved by the earlier decision was kept. No ledger events were written.")).toBeTruthy();
   });
 
   it("shows a dismissed item as discarded, with nothing saved and no choices", async () => {
@@ -668,6 +746,135 @@ describe("ReviewPage decided items", () => {
 
     const card = await cardFor("Older balance for Marriott Bonvoy");
     expect(within(card).getAllByRole("term").map((t) => t.textContent)).toEqual(["Held entry", "Why it was held"]);
+  });
+});
+
+describe("ReviewPage re-opened items", () => {
+  it("marks a pending item whose decision was undone as back in the queue", async () => {
+    mockApi({ lists: pending(createEventItem({ previous_resolutions: [createUndoneResolution()] })) });
+
+    renderAt("/review");
+
+    const card = await cardFor("Backdated earn on Marriott Bonvoy");
+    expect(within(card).getByText(/^The last decision was undone/).textContent).toBe(
+      "Back in the queue The last decision was undone, so it's waiting for a decision again."
+    );
+  });
+
+  it("does not mark an item decided for the first time as back in the queue", async () => {
+    mockApi({ lists: pending(createEventItem()) });
+
+    renderAt("/review");
+
+    const card = await cardFor("Backdated earn on Marriott Bonvoy");
+    expect(within(card).queryByText("Back in the queue")).toBeNull();
+    expect(within(card).queryByRole("region", { name: "Previous decisions" })).toBeNull();
+  });
+
+  it("lists the earlier decision: what was chosen, when, and the events it wrote, now undone", async () => {
+    mockApi({ lists: pending(createEventItem({ previous_resolutions: [createUndoneResolution()] })) });
+
+    renderAt("/review");
+
+    const previous = within(await cardFor("Backdated earn on Marriott Bonvoy")).getByRole("region", {
+      name: "Previous decisions",
+    });
+    expect(previous.textContent).toBe(
+      "Previous decisions" +
+        "Undone Added as missing from the balance on Dec 14, 2026, 3:00 PM. It wrote 1 ledger event, since undone:" +
+        "Earn of +1,200 points on Marriott Bonvoy, dated Dec 1, 2026, 12:00 PM"
+    );
+  });
+
+  it("lists every earlier decision, oldest first", async () => {
+    mockApi({
+      lists: pending(
+        createEventItem({
+          previous_resolutions: [
+            createUndoneResolution(),
+            createUndoneResolution({ id: 11, action: "already_counted", resolved_at: "2026-12-15T20:00:00Z" }),
+          ],
+        })
+      ),
+    });
+
+    renderAt("/review");
+
+    const previous = within(await cardFor("Backdated earn on Marriott Bonvoy")).getByRole("region", {
+      name: "Previous decisions",
+    });
+    expect(within(previous).getAllByText(/^Undone$/)).toHaveLength(2);
+    expect(previous.textContent).toMatch(/Added as missing from the balance on Dec 14.*Recorded as already counted on Dec 15/);
+  });
+
+  it("links an earlier decision's events to their account's ledger", async () => {
+    mockApi({ lists: pending(createEventItem({ previous_resolutions: [createUndoneResolution()] })) });
+
+    renderAt("/review");
+
+    const card = await cardFor("Backdated earn on Marriott Bonvoy");
+    expect(within(card).getByRole("link", { name: /^Earn of \+1,200/ }).getAttribute("href")).toBe("/accounts/3");
+  });
+
+  it("still offers the choices on a re-opened item", async () => {
+    mockApi({ lists: pending(createEventItem({ previous_resolutions: [createUndoneResolution()] })) });
+
+    renderAt("/review");
+
+    const card = await cardFor("Backdated earn on Marriott Bonvoy");
+    expect(choices(card).map((c) => c.split(":")[0])).toEqual([
+      "Missing from balance — add it",
+      "Already counted",
+      "Discard",
+    ]);
+  });
+
+  it("says a re-opened snapshot item's snapshot is already saved, leaving correcting or logging it", async () => {
+    mockApi({ lists: pending(createReopenedSnapshotItem()) });
+
+    renderAt("/review");
+
+    const card = await cardFor("Older balance for Marriott Bonvoy");
+    expect(
+      within(card).getByText(
+        "The snapshot is already saved from the earlier decision, so it can't be discarded. What's left is whether to correct balance history with it or keep it as a record."
+      )
+    ).toBeTruthy();
+  });
+
+  it("offers a re-opened snapshot item only its allowed actions, described against the saved snapshot", async () => {
+    mockApi({ lists: pending(createReopenedSnapshotItem()) });
+
+    renderAt("/review");
+
+    expect(choices(await cardFor("Older balance for Marriott Bonvoy"))).toEqual([
+      "Include and correct history: Balance history from Dec 1, 2026, 12:00 PM to Dec 10, 2026, 12:00 PM is corrected by +1,400 points; the current balance is unchanged.",
+      "Log as history: The saved snapshot stays as a record only; no balance changes.",
+    ]);
+  });
+
+  it("does not say the snapshot is saved on a snapshot item never decided", async () => {
+    mockApi({ lists: pending(createSnapshotItem()) });
+
+    renderAt("/review");
+
+    const card = await cardFor("Older balance for Marriott Bonvoy");
+    expect(within(card).queryByText(/already saved from the earlier decision/)).toBeNull();
+  });
+
+  it("resolves a re-opened item again with the chosen action", async () => {
+    const item = createEventItem({ previous_resolutions: [createUndoneResolution()] });
+    const fetchMock = mockApi({
+      lists: pending(item),
+      post: json(resolved(item, { id: 11, action: "already_counted" }), 201),
+    });
+    renderAt("/review");
+
+    fireEvent.click(actionButton(await cardFor("Backdated earn on Marriott Bonvoy"), "Already counted"));
+
+    await screen.findByText(/recorded as already counted/);
+    expect(postCalls(fetchMock)[0][0]).toBe("/api/v1/review-items/5/resolution");
+    expect(JSON.parse(String(postCalls(fetchMock)[0][1]?.body))).toEqual({ action: "already_counted" });
   });
 });
 

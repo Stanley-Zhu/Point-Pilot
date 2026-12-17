@@ -76,6 +76,7 @@ class LedgerEventFields(BaseModel):
     reverses_event_id: int | None
     snapshot_id: int | None
     review_item_id: int | None
+    review_resolution_id: int | None
 
 
 def latest_occurred_at() -> datetime:
@@ -129,6 +130,7 @@ def record_event(
     reverses_event_id: int | None = None,
     snapshot_id: int | None = None,
     review_item_id: int | None = None,
+    review_resolution_id: int | None = None,
 ) -> LedgerEvent:
     """Check every ledger rule, then add one event to the session. The caller commits.
 
@@ -147,6 +149,7 @@ def record_event(
         reverses_event_id=reverses_event_id,
         snapshot_id=snapshot_id,
         review_item_id=review_item_id,
+        review_resolution_id=review_resolution_id,
     )
     db.add(event)
     return event
@@ -165,6 +168,7 @@ def _build_event(
     reverses_event_id: int | None = None,
     snapshot_id: int | None = None,
     review_item_id: int | None = None,
+    review_resolution_id: int | None = None,
 ) -> LedgerEvent:
     """record_event's checks and the event they allow, not yet in any session.
 
@@ -183,6 +187,7 @@ def _build_event(
             reverses_event_id=reverses_event_id,
             snapshot_id=snapshot_id,
             review_item_id=review_item_id,
+            review_resolution_id=review_resolution_id,
         )
     except ValidationError as exc:
         raise LedgerRuleError(_describe(exc)) from exc
@@ -194,6 +199,7 @@ def _build_event(
         fields.reverses_event_id,
         fields.snapshot_id,
         fields.review_item_id,
+        fields.review_resolution_id,
     )
     validate_occurred_at(account, fields.occurred_at)
     # No relationships on LedgerEvent, so nothing can cascade it into a session.
@@ -288,13 +294,14 @@ def _build_transfer(
     bonus_percent: int = 0,
     check_balance: bool = True,
     review_item_id: int | None = None,
+    review_resolution_id: int | None = None,
 ) -> RecordedTransfer:
     """record_transfer's checks and the two legs they allow, not yet added to the session.
 
     Locks the source account (until the caller commits) for the balance check. check_balance
     is False only for a transfer the source balance already reflects (a review item resolved as
-    already counted), which spends nothing now. review_item_id links both legs to the
-    resolution that wrote them.
+    already counted), which spends nothing now. review_item_id and review_resolution_id link
+    both legs to the resolution that wrote them.
     """
     try:
         amounts = TransferAmounts(
@@ -351,6 +358,7 @@ def _build_transfer(
         note=note,
         transfer_group_id=group,
         review_item_id=review_item_id,
+        review_resolution_id=review_resolution_id,
     )
     in_leg = _build_event(
         to_account,
@@ -361,6 +369,7 @@ def _build_transfer(
         note=note,
         transfer_group_id=group,
         review_item_id=review_item_id,
+        review_resolution_id=review_resolution_id,
     )
     # Locked until the caller commits, so two transfers at once can't both spend one balance.
     _lock_account(db, from_account)
@@ -581,6 +590,7 @@ def _check_links(
     reverses_event_id: int | None,
     snapshot_id: int | None,
     review_item_id: int | None,
+    review_resolution_id: int | None,
 ) -> None:
     # Mirrors ck_ledger_events_transfer_has_group, and also keeps other kinds (a reversal,
     # say) out of a transfer's group, which undo treats as one operation.
@@ -605,6 +615,10 @@ def _check_links(
         )
     if source == "reconciliation" and kind != "adjust":
         raise LedgerRuleError("reconciliation events must be adjust events.")
+    # Mirrors fk_ledger_events_review_resolution_id_review_resolutions's MATCH FULL: an event
+    # names the resolution that wrote it together with that resolution's item.
+    if (review_item_id is None) != (review_resolution_id is None):
+        raise LedgerRuleError("review_item_id and review_resolution_id must be set together.")
     # A reversal belongs to no operation of its own (it can't be undone), so it must not join
     # the resolution whose events it undoes.
     if kind == "reversal" and review_item_id is not None:
@@ -614,12 +628,14 @@ def _check_links(
 def operation_of(db: Session, event: LedgerEvent) -> list[LedgerEvent]:
     """Every event written together with this one, which undo must reverse together."""
     # First, since a resolution can write a transfer's legs and the adjusts that offset them,
-    # or a snapshot's adjust and the adjust that cancels it later on: all one operation.
-    if event.review_item_id is not None:
+    # or a snapshot's adjust and the adjust that cancels it later on: all one operation. By the
+    # resolution, not the item: an item decided again after an undo also has the earlier
+    # resolution's events, which are already reversed and must be left alone.
+    if event.review_resolution_id is not None:
         return list(
             db.scalars(
                 select(LedgerEvent)
-                .where(LedgerEvent.review_item_id == event.review_item_id)
+                .where(LedgerEvent.review_resolution_id == event.review_resolution_id)
                 .order_by(LedgerEvent.id)
             )
         )

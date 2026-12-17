@@ -31,11 +31,13 @@ class BalanceSnapshotRead(BaseModel):
     balance_as_of: datetime
     source: SnapshotSource
     external_ref: str | None
-    # The reconciliation adjust this snapshot wrote, or null if the ledger already agreed. It
-    # stays set if the adjust is later undone; the reversal is in the account's events.
+    # The reconciliation adjust for this snapshot that is in force: its own, or the +gap adjust
+    # of a re-decided review item that stored it. Once every one is undone, the latest of them;
+    # the reversal is in the account's events. Null if the ledger already agreed.
     adjust_event_id: int | None
-    # True once the adjust has been undone (the snapshot itself stays); false when there is no
-    # adjust or it is still in force. Derived from the ledger, not stored.
+    # True when the snapshot has had an adjust and none is in force, so the ledger and the
+    # snapshot disagree again (the snapshot itself stays); false with no adjust or one in force.
+    # Derived from the ledger, not stored.
     adjust_reversed: bool
 
 

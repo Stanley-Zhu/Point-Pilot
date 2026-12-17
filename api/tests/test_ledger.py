@@ -288,9 +288,28 @@ def test_reconciliation_adjust_linked_to_a_review_item_is_accepted(
         occurred_at=datetime(2026, 11, 1, tzinfo=UTC),
         source="reconciliation",
         review_item_id=1,
+        review_resolution_id=2,
     )
 
-    assert (event.snapshot_id, event.review_item_id) == (None, 1)
+    assert (event.snapshot_id, event.review_item_id, event.review_resolution_id) == (None, 1, 2)
+
+
+@pytest.mark.parametrize(
+    "links", [{"review_item_id": 1}, {"review_resolution_id": 2}], ids=["item", "resolution"]
+)
+def test_review_item_and_resolution_must_be_set_together(
+    db: Session, account: Account, links: dict[str, int]
+) -> None:
+    with pytest.raises(LedgerRuleError, match="must be set together"):
+        record_event(
+            db,
+            account,
+            kind="earn",
+            points=100,
+            occurred_at=datetime(2026, 11, 1, tzinfo=UTC),
+            source="manual",
+            **links,
+        )
 
 
 def test_review_item_on_a_reversal_is_rejected(db: Session, account: Account) -> None:
@@ -304,6 +323,7 @@ def test_review_item_on_a_reversal_is_rejected(db: Session, account: Account) ->
             source="manual",
             reverses_event_id=1,
             review_item_id=1,
+            review_resolution_id=2,
         )
 
 

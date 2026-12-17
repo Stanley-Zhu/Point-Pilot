@@ -48,14 +48,17 @@ class ConflictRead(BaseModel):
 
 
 class ResolutionRead(BaseModel):
+    id: int
     action: ReviewAction
     resolved_at: datetime
-    # The snapshot an adjust or history resolution stored; null for the other actions.
+    # The item's stored snapshot, for adjust and history: the one this resolution stored, or for
+    # a re-decision, the one an earlier resolution stored and this one reused. Null otherwise.
     snapshot_id: int | None
     # Every ledger event the resolution wrote, oldest id first; empty for dismiss and history,
     # or an adjust with no gap. They are one operation: undoing any undoes all.
     events: list[LedgerEventRead]
-    # True once those events have been undone. The item stays resolved; derived, not stored.
+    # True once every one of those events has been undone, which puts the item back to pending;
+    # always true in previous_resolutions, never with no events. Derived, not stored.
     events_reversed: bool
 
 
@@ -99,10 +102,15 @@ class ReviewItemBase(BaseModel):
     accounts: list[ReviewAccountRead]
     # The snapshot(s) it was held against: one, or one per transfer leg that conflicted.
     conflicts: list[ConflictRead]
-    # The actions POST .../resolution accepts now; empty once resolved or dismissed.
+    # The actions POST .../resolution accepts now; empty once resolved or dismissed. A snapshot
+    # item whose snapshot an earlier resolution stored no longer offers dismiss.
     allowed_actions: list[ReviewAction]
-    # Null while pending.
+    # The resolution in force; null while pending, including once every event of the item's
+    # last resolution has been undone.
     resolution: ResolutionRead | None
+    # Resolutions whose events were all undone, oldest first; each re-opened the item. Empty
+    # for an item decided once (or never).
+    previous_resolutions: list[ResolutionRead]
 
 
 class SnapshotReviewItemRead(ReviewItemBase):

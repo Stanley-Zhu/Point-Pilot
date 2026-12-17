@@ -11,16 +11,22 @@ snapshots, are written straight away, as before. Undo (reversals) is never held.
 Every check still runs before a request is held, so only a request that would otherwise have been
 written is held, and runs again at resolve time, since the accounts may have changed meanwhile.
 Every event is built by app.ledger's _build_event (or _build_transfer), and everything one
-resolution writes carries its review_item_id, so undoing any of it undoes all of it
-(app.ledger.operation_of). Nothing here commits: callers commit. Plain Python, not HTTP.
+resolution writes carries its review_item_id and review_resolution_id, so undoing any of it
+undoes all of it (app.ledger.operation_of).
+
+Once every event a resolution wrote has been undone, its item is pending again and can be
+resolved anew: the new resolution supersedes the undone one, which stays as history. A
+resolution that wrote nothing (dismiss, history, an adjust with no gap) can't be undone, so it
+is final. Nothing here commits: callers commit. Plain Python, not HTTP.
 """
 
+from collections.abc import Collection, Sequence
 from datetime import datetime
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, TypedDict
 
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.ledger import (
     LedgerEventKind,
@@ -44,7 +50,8 @@ from app.models import Account, BalanceSnapshot, LedgerEvent, ReviewItem, Review
 ReviewItemKind = Literal["snapshot", "event", "transfer"]
 # Mirrors ck_review_resolutions_action.
 ReviewAction = Literal["adjust", "history", "missing", "already_counted", "dismiss"]
-# Not stored: derived from the item's resolution (none yet, a dismissal, or any other action).
+# Not stored: derived from the item's current resolution (none yet or undone, a dismissal, or any
+# other action).
 ReviewStatus = Literal["pending", "resolved", "dismissed"]
 
 ACTIONS_BY_KIND: dict[str, tuple[ReviewAction, ...]] = {
@@ -99,13 +106,41 @@ class HeldTransfer(BaseModel):
 
 
 class AlreadyResolvedError(Exception):
-    """The item already has a resolution. The message is safe to show the user."""
+    """The item has a resolution in force: one that wrote nothing, or whose events aren't all
+    undone. The message is safe to show the user."""
 
 
-def status_of(resolution: ReviewResolution | None) -> ReviewStatus:
-    if resolution is None:
+def is_undone(events: Sequence[LedgerEvent], reversed_ids: Collection[int]) -> bool:
+    """Whether every event a resolution wrote has been undone, which re-opens its item. One that
+    wrote none can't be undone, so it is never undone: it stays final."""
+    return bool(events) and all(event.id in reversed_ids for event in events)
+
+
+def status_of(resolution: ReviewResolution | None, undone: bool = False) -> ReviewStatus:
+    """From the item's current resolution, and whether is_undone holds for it."""
+    if resolution is None or undone:
         return "pending"
     return "dismissed" if resolution.action == "dismiss" else "resolved"
+
+
+def allowed_actions(kind: str, stored_snapshot_id: int | None) -> tuple[ReviewAction, ...]:
+    """The actions a pending item of this kind takes. Once an earlier resolution of a snapshot
+    item has stored its snapshot, `dismiss` no longer fits: snapshots are never deleted, so it
+    would leave the stored snapshot behind."""
+    actions = ACTIONS_BY_KIND[kind]
+    if stored_snapshot_id is None:
+        return actions
+    return tuple(action for action in actions if action != "dismiss")
+
+
+def as_held(snapshot: BalanceSnapshot) -> HeldSnapshot:
+    """A stored snapshot in the held shape, so a re-decision works from what was stored."""
+    return HeldSnapshot(
+        points=snapshot.points,
+        balance_as_of=snapshot.balance_as_of,
+        source=snapshot.source,  # type: ignore[arg-type]  # ck_balance_snapshots_source
+        external_ref=snapshot.external_ref,
+    )
 
 
 # Holding
@@ -317,108 +352,232 @@ def offsets_for(
 # Resolving
 
 
-def resolve(db: Session, item: ReviewItem, action: str) -> ReviewResolution:
-    """Apply one resolution to a pending item, adding the resolution and whatever it writes.
-    The caller commits.
+def current_resolution(db: Session, item: ReviewItem) -> ReviewResolution | None:
+    """The item's resolution that no later one supersedes, or None if it has never been
+    resolved. The constraints on review_resolutions allow at most one."""
+    later = aliased(ReviewResolution)
+    return db.scalar(
+        select(ReviewResolution).where(
+            ReviewResolution.review_item_id == item.id,
+            ~select(later.id).where(later.supersedes_resolution_id == ReviewResolution.id).exists(),
+        )
+    )
 
-    Raises LedgerRuleError if the action doesn't fit the item's kind or the held request now
-    breaks a ledger rule (the item stays pending), and AlreadyResolvedError if the item already
-    has a resolution. pk_review_resolutions is what guarantees one resolution per item: two
-    resolutions at once both pass the check here, but the second insert fails.
+
+def stored_snapshot(db: Session, item: ReviewItem) -> BalanceSnapshot | None:
+    """The snapshot an earlier resolution of the item stored, if any. Only a snapshot item's
+    first resolution can store one: every later one reuses it."""
+    return db.scalar(
+        select(BalanceSnapshot)
+        .join(ReviewResolution, ReviewResolution.snapshot_id == BalanceSnapshot.id)
+        .where(ReviewResolution.review_item_id == item.id)
+    )
+
+
+def events_of(db: Session, resolution: ReviewResolution) -> list[LedgerEvent]:
+    """Every event the resolution wrote, oldest id first."""
+    return list(
+        db.scalars(
+            select(LedgerEvent)
+            .where(LedgerEvent.review_resolution_id == resolution.id)
+            .order_by(LedgerEvent.id)
+        )
+    )
+
+
+def reversed_ids_of(db: Session, events: Sequence[LedgerEvent]) -> set[int]:
+    """The ids among these events that have been undone."""
+    return set(
+        db.scalars(
+            select(LedgerEvent.reverses_event_id).where(
+                LedgerEvent.reverses_event_id.in_([event.id for event in events])
+            )
+        )
+    )
+
+
+def resolve(db: Session, item: ReviewItem, action: str) -> ReviewResolution:
+    """Resolve a pending item (never resolved, or its resolution fully undone), adding the
+    resolution and whatever it writes. The caller commits.
+
+    Raises LedgerRuleError if the action doesn't fit the item, or the held request now breaks a
+    ledger rule (the item stays pending, and nothing is added), and AlreadyResolvedError if the
+    item has a resolution in force. The constraints on review_resolutions are what guarantee one
+    current resolution per item: two decisions at once can both pass the checks here (if they
+    don't take the account locks, say), but the second insert fails.
     """
     allowed = ACTIONS_BY_KIND[item.kind]
     if action not in allowed:
         raise LedgerRuleError(
             f"action must be one of {', '.join(allowed)} for a {item.kind} review item."
         )
-    existing = db.get(ReviewResolution, item.id)
-    if existing is not None:
-        raise AlreadyResolvedError(
-            f"Review item {item.id} has already been {status_of(existing)}."
+    accounts = [db.get_one(Account, item.account_id)]
+    if item.to_account_id is not None:
+        accounts.append(db.get_one(Account, item.to_account_id))
+    # Before the item's resolutions are read, so two decisions on it run one after the other
+    # and the second sees the first, and is refused here with a clear message. The item's
+    # accounts, since every resolution needs their locks anyway; the item's own row can't be
+    # locked, since SELECT ... FOR UPDATE needs an UPDATE grant on review_items.
+    lock_accounts(db, *accounts)
+    current = current_resolution(db, item)
+    if current is not None:
+        _check_undone(db, item, current)
+    stored = stored_snapshot(db, item) if item.kind == "snapshot" else None
+    if stored is not None and action not in allowed_actions(item.kind, stored.id):
+        raise LedgerRuleError(
+            f"action must be adjust or history: an earlier resolution of review item {item.id} "
+            f"stored snapshot {stored.id}, which can't be removed."
         )
-    if action == "dismiss":
-        return _add_resolution(db, item, action)
-    if item.kind == "snapshot":
-        return _resolve_snapshot(db, item, action)
-    if item.kind == "event":
-        return _resolve_event(db, item, action)
-    return _resolve_transfer(db, item, action)
+    supersedes = current.id if current is not None else None
+    # A savepoint, so a rule the held request now breaks leaves nothing behind: the resolution
+    # is added before the events, which carry its id.
+    with db.begin_nested():
+        if action == "dismiss":
+            return _add_resolution(db, item, action, supersedes)
+        if item.kind == "snapshot":
+            return _resolve_snapshot(db, item, action, supersedes, stored)
+        if item.kind == "event":
+            return _resolve_event(db, item, action, supersedes)
+        return _resolve_transfer(db, item, action, supersedes)
+
+
+def _check_undone(db: Session, item: ReviewItem, current: ReviewResolution) -> None:
+    """Raise AlreadyResolvedError unless every event the current resolution wrote is undone."""
+    events = events_of(db, current)
+    reversed_ids = reversed_ids_of(db, events)
+    if is_undone(events, reversed_ids):
+        return
+    if not events:
+        raise AlreadyResolvedError(
+            f"Review item {item.id} has already been {status_of(current)}."
+        )
+    # Advice that only makes sense for a resolution undone not at all: a partly undone one
+    # can't be finished through the API, since undo would refuse its reversed events. That state
+    # is unreachable today (reverse_operation always reverses a whole resolution), and the
+    # planned follow-up making the record_* functions private keeps any other writer from
+    # reversing one event alone.
+    live = ", ".join(
+        f"event {event.id} on account {event.account_id}"
+        for event in events
+        if event.id not in reversed_ids
+    )
+    raise AlreadyResolvedError(
+        f"Review item {item.id} has already been resolved. To decide it again, first undo "
+        f"{live} (undoing one undoes every event of the resolution)."
+    )
 
 
 def _add_resolution(
-    db: Session, item: ReviewItem, action: str, snapshot_id: int | None = None
+    db: Session,
+    item: ReviewItem,
+    action: str,
+    supersedes: int | None,
+    snapshot_id: int | None = None,
 ) -> ReviewResolution:
-    resolution = ReviewResolution(review_item_id=item.id, action=action, snapshot_id=snapshot_id)
+    resolution = ReviewResolution(
+        review_item_id=item.id,
+        action=action,
+        snapshot_id=snapshot_id,
+        supersedes_resolution_id=supersedes,
+    )
     db.add(resolution)
-    # Flushed before any event that links to it (its foreign key), and so a second resolution
-    # of the item fails here, before anything else is written.
+    # Flushed for its id, which every event it writes carries, and so a second current
+    # resolution of the item fails here, before anything else is written.
     db.flush()
     return resolution
 
 
-def _resolve_snapshot(db: Session, item: ReviewItem, action: str) -> ReviewResolution:
+class _Links(TypedDict):
+    """What every event a resolution writes carries, so undo reverses them together."""
+
+    review_item_id: int
+    review_resolution_id: int
+
+
+def _links(item: ReviewItem, resolution: ReviewResolution) -> _Links:
+    return {"review_item_id": item.id, "review_resolution_id": resolution.id}
+
+
+def _resolve_snapshot(
+    db: Session,
+    item: ReviewItem,
+    action: str,
+    supersedes: int | None,
+    stored: BalanceSnapshot | None,
+) -> ReviewResolution:
     """`adjust` or `history`: store the snapshot; `adjust` also corrects history up to the next
-    snapshot, leaving the current balance as it is."""
+    snapshot, leaving the current balance as it is. A re-decision reuses the snapshot the first
+    resolution stored (snapshots are never deleted) instead of storing it again: `history` then
+    writes nothing, and `adjust` computes its gap against the stored snapshot."""
     account = db.get_one(Account, item.account_id)
-    held = HeldSnapshot.model_validate(item.request)
-    fields = check_snapshot_fields(account, **held.model_dump())
-    lock_accounts(db, account)
+    if stored is None:
+        held = HeldSnapshot.model_validate(item.request)
+        fields = check_snapshot_fields(account, **held.model_dump())
+        snapshot = BalanceSnapshot(account_id=account.id, **fields.model_dump())
+        db.add(snapshot)
+        # Flushed for its id, which the resolution and the snapshot's own adjust record.
+        db.flush()
+        resolution = _add_resolution(db, item, action, supersedes, snapshot.id)
+    else:
+        snapshot = stored
+        # snapshot_id stays null: uq_review_resolutions_snapshot_id names the resolution that
+        # stored it.
+        resolution = _add_resolution(db, item, action, supersedes)
 
-    later_adjust = None
-    gap = snapshot_gap(db, account, held)
-    if action == "adjust" and gap.gap != 0:
-        check_gap(account, gap.gap, gap.ledger_points)
-        if gap.next_snapshot is None:
-            # Can't happen: it was held behind a later snapshot, and snapshots are never deleted.
-            raise LedgerRuleError(
-                f"Account {account.id} has no snapshot after balance_as_of to adjust up to."
-            )
-        # Built first, so a rule it breaks adds nothing. The later snapshot's adjust was computed
-        # without this gap, so taking it back there keeps that snapshot's balance, and the
-        # current one, as they are.
-        later_adjust = _build_event(
-            account,
-            kind="adjust",
-            points=-gap.gap,
-            occurred_at=gap.next_snapshot.balance_as_of,
-            source="reconciliation",
-            review_item_id=item.id,
+    gap = snapshot_gap(db, account, as_held(snapshot))
+    if action != "adjust" or gap.gap == 0:
+        return resolution
+    check_gap(account, gap.gap, gap.ledger_points)
+    if gap.next_snapshot is None:
+        # Can't happen: it was held behind a later snapshot, and snapshots are never deleted.
+        raise LedgerRuleError(
+            f"Account {account.id} has no snapshot after balance_as_of to adjust up to."
         )
-
-    snapshot = BalanceSnapshot(account_id=account.id, **fields.model_dump())
-    db.add(snapshot)
-    # Flushed for its id, which the resolution and the snapshot's own adjust record.
-    db.flush()
-    resolution = _add_resolution(db, item, action, snapshot.id)
-    if later_adjust is not None:
-        # Its points and date passed the same checks as later_adjust's, so this can't fail.
-        adjust = _build_event(
-            account,
-            kind="adjust",
-            points=gap.gap,
-            occurred_at=fields.balance_as_of,
-            source="reconciliation",
-            snapshot_id=snapshot.id,
-            review_item_id=item.id,
-        )
-        db.add_all([adjust, later_adjust])
+    adjust = _build_event(
+        account,
+        kind="adjust",
+        points=gap.gap,
+        occurred_at=snapshot.balance_as_of,
+        source="reconciliation",
+        # The snapshot's own adjust, the first time. A re-decision's can't claim it:
+        # uq_ledger_events_snapshot_id allows one adjust per snapshot, and the first one, though
+        # undone, still holds it. The snapshot list finds it through the resolution instead
+        # (routes/balance_snapshots._adjust_for_snapshot), so adjust_reversed stays right.
+        snapshot_id=snapshot.id if stored is None else None,
+        **_links(item, resolution),
+    )
+    # The later snapshot's adjust was computed without this gap, so taking it back there keeps
+    # that snapshot's balance, and the current one, as they are.
+    later_adjust = _build_event(
+        account,
+        kind="adjust",
+        points=-gap.gap,
+        occurred_at=gap.next_snapshot.balance_as_of,
+        source="reconciliation",
+        **_links(item, resolution),
+    )
+    db.add_all([adjust, later_adjust])
     return resolution
 
 
-def _resolve_event(db: Session, item: ReviewItem, action: str) -> ReviewResolution:
+def _resolve_event(
+    db: Session, item: ReviewItem, action: str, supersedes: int | None
+) -> ReviewResolution:
     """`missing`: record the event as asked. `already_counted`: also offset it at the snapshot
     that counted it, so only history before that snapshot changes."""
     account = db.get_one(Account, item.account_id)
     held = HeldEvent.model_validate(item.request)
-    event = _build_event(account, **held.model_dump(), review_item_id=item.id)
-    lock_accounts(db, account)
-    offsets = _build_offsets(db, item, [(account, held.points)], held, action)
-    resolution = _add_resolution(db, item, action)
+    resolution = _add_resolution(db, item, action, supersedes)
+    links = _links(item, resolution)
+    event = _build_event(account, **held.model_dump(), **links)
+    offsets = _build_offsets(db, links, [(account, held.points)], held, action)
     db.add_all([event, *offsets])
     return resolution
 
 
-def _resolve_transfer(db: Session, item: ReviewItem, action: str) -> ReviewResolution:
+def _resolve_transfer(
+    db: Session, item: ReviewItem, action: str, supersedes: int | None
+) -> ReviewResolution:
     """As _resolve_event, for both legs. The source balance must still cover points_out unless
     the transfer already left it in a snapshot: always for `missing`, which spends the points
     now, and for `already_counted` when the source account has no snapshot at or after
@@ -430,10 +589,11 @@ def _resolve_transfer(db: Session, item: ReviewItem, action: str) -> ReviewResol
     from_account = db.get_one(Account, item.account_id)
     to_account = db.get_one(Account, item.to_account_id)
     held = HeldTransfer.model_validate(item.request)
-    lock_accounts(db, from_account, to_account)
+    resolution = _add_resolution(db, item, action, supersedes)
+    links = _links(item, resolution)
     legs = [(from_account, -held.points_out), (to_account, held.points_in)]
     # Built first, since whether the source balance is checked depends on them.
-    offsets = _build_offsets(db, item, legs, held, action)
+    offsets = _build_offsets(db, links, legs, held, action)
     source_offset = any(offset.account_id == from_account.id for offset in offsets)
     transfer = _build_transfer(
         db,
@@ -446,16 +606,15 @@ def _resolve_transfer(db: Session, item: ReviewItem, action: str) -> ReviewResol
         note=held.note,
         bonus_percent=held.bonus_percent,
         check_balance=not source_offset,
-        review_item_id=item.id,
+        **links,
     )
-    resolution = _add_resolution(db, item, action)
     db.add_all([transfer.out_leg, transfer.in_leg, *offsets])
     return resolution
 
 
 def _build_offsets(
     db: Session,
-    item: ReviewItem,
+    links: _Links,
     legs: list[tuple[Account, int]],
     held: HeldEvent | HeldTransfer,
     action: str,
@@ -477,7 +636,7 @@ def _build_offsets(
             points=offset.points,
             occurred_at=offset.snapshot.balance_as_of,
             source="reconciliation",
-            review_item_id=item.id,
+            **links,
         )
         for offset in offsets
     ]
