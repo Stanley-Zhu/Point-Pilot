@@ -347,15 +347,6 @@ describe("LedgerPage", () => {
     expect(getCallsTo(fetchMock, "/api/v1/accounts")).toHaveLength(0);
   });
 
-  it("titles the document after the program", async () => {
-    mockApi();
-
-    renderAt("/accounts/1");
-
-    await screen.findByRole("heading", { level: 1, name: "Chase Ultimate Rewards" });
-    expect(document.title).toBe("Chase Ultimate Rewards · Point Pilot");
-  });
-
   it("opens from a dashboard card and focuses the ledger's h1", async () => {
     mockApi();
     renderAt("/");

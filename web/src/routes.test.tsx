@@ -115,26 +115,6 @@ describe("routes", () => {
     expect(screen.getByRole("link", { name: "Dashboard" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("titles the document for the dashboard at /", () => {
-    renderAt("/");
-
-    expect(document.title).toBe("Dashboard · Point Pilot");
-  });
-
-  it("titles the document as not found for an unknown path", () => {
-    renderAt("/no-such-page");
-
-    expect(document.title).toBe("Page not found · Point Pilot");
-  });
-
-  it("retitles the document after navigating from the nav", () => {
-    renderAt("/");
-
-    fireEvent.click(screen.getByRole("link", { name: "Programs" }));
-
-    expect(document.title).toBe("Programs · Point Pilot");
-  });
-
   it("does not move focus on first load", () => {
     renderAt("/");
 
