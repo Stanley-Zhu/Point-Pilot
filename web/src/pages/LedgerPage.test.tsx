@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AccountBalance } from "../api/balances";
 import type { LedgerEventPage, LedgerEventRead } from "../api/ledgerEvents";
+import type { EventReviewItem } from "../api/reviewItems";
 import { routes } from "../routes";
 
 let renderCount = 0;
@@ -61,6 +62,23 @@ function createEvent(overrides: Partial<LedgerEventRead> = {}): LedgerEventRead 
   };
 }
 
+/** What POST .../events answers (202) when the event is dated at or before the latest snapshot. */
+function createHeldItem(overrides: Partial<EventReviewItem> = {}): EventReviewItem {
+  return {
+    id: 7,
+    kind: "event",
+    status: "pending",
+    created_at: "2026-12-14T17:00:00Z",
+    accounts: [{ account_id: 1, program_id: 1, program_name: "Chase Ultimate Rewards", currency_name: "points" }],
+    conflicts: [{ account_id: 1, snapshot_id: 101, points: 84200, balance_as_of: "2026-12-10T17:00:00Z" }],
+    allowed_actions: ["missing", "already_counted", "dismiss"],
+    resolution: null,
+    request: { kind: "earn", points: 100, occurred_at: "2026-12-01T17:00:00Z", source: "manual", note: null },
+    preview: { offsets: [] },
+    ...overrides,
+  };
+}
+
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status });
 }
@@ -79,6 +97,8 @@ function mockApi(api: FakeApi = {}) {
   const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     if (init?.method === "POST") return api.post?.clone() ?? json({}, 201);
     if (url === "/api/v1/balances") return json({ accounts: api.accounts ?? [createAccount()] });
+    // The nav's pending count.
+    if (url.startsWith("/api/v1/review-items")) return json({ review_items: [], next_cursor: null });
     if (url.includes("/events")) {
       if (api.eventsStatus) return json({ detail: "Account 1 not found." }, api.eventsStatus);
       const cursor = new URL(url, "http://test").searchParams.get("cursor") ?? "";
@@ -520,12 +540,9 @@ describe("LedgerPage add-event form", () => {
 
   it("keeps the submit button focusable while the event is being sent", async () => {
     const fetchMock = mockApi();
+    const answer = fetchMock.getMockImplementation()!;
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
-      init?.method === "POST"
-        ? new Promise<Response>(() => {})
-        : url === "/api/v1/balances"
-          ? json({ accounts: [createAccount()] })
-          : json({ events: [createEvent()], next_cursor: null })
+      init?.method === "POST" ? new Promise<Response>(() => {}) : answer(url, init)
     );
     renderAt("/accounts/1");
     await screen.findByRole("table");
@@ -564,6 +581,66 @@ describe("LedgerPage add-event form", () => {
     await screen.findByText("Event added.");
     expect((screen.getByLabelText(/^Points/) as HTMLInputElement).value).toBe("");
     expect((screen.getByLabelText("Note (optional)") as HTMLInputElement).value).toBe("");
+  });
+
+  it("says a held event was held for review, naming the snapshot, instead of added", async () => {
+    mockApi({ post: json(createHeldItem(), 202) });
+    renderAt("/accounts/1");
+    await screen.findByRole("table");
+    fillForm({ points: "100" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+
+    const notice = await screen.findByText(/^Held for review/);
+    expect(notice.closest("[role=status]")?.textContent).toBe(
+      "Held for review: dated on or before the latest snapshot (84,200 points as of Dec 10, 2026, 12:00 PM). " +
+        "It isn't in the ledger yet. Resolve it in the review queue"
+    );
+    expect(screen.queryByText("Event added.")).toBeNull();
+  });
+
+  it("links a held event's notice to the review queue", async () => {
+    mockApi({ post: json(createHeldItem(), 202) });
+    renderAt("/accounts/1");
+    await screen.findByRole("table");
+    fillForm({ points: "100" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+
+    const link = await screen.findByRole("link", { name: "Resolve it in the review queue" });
+    expect(link.getAttribute("href")).toBe("/review");
+  });
+
+  it("invalidates the review items after an event is held", async () => {
+    mockApi({ post: json(createHeldItem(), 202) });
+    const { client } = renderAt("/accounts/1");
+    await screen.findByRole("table");
+    client.setQueryData(["review-items", "list", "all"], { pages: [], pageParams: [] });
+    fillForm({ points: "100" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+
+    await screen.findByText(/^Held for review/);
+    expect(client.getQueryState(["review-items", "list", "all"])?.isInvalidated).toBe(true);
+  });
+
+  it("replaces a held notice with the usual confirmation on the next add", async () => {
+    const fetchMock = mockApi({ post: json(createHeldItem(), 202) });
+    renderAt("/accounts/1");
+    await screen.findByRole("table");
+    fillForm({ points: "100" });
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+    await screen.findByText(/^Held for review/);
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation(async (url: string, init?: RequestInit) =>
+      init?.method === "POST" ? json(createEvent(), 201) : answer(url, init)
+    );
+    fillForm({ points: "200" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Add event" }));
+
+    await screen.findByText("Event added.");
+    expect(screen.queryByText(/^Held for review/)).toBeNull();
   });
 });
 

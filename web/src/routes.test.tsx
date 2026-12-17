@@ -76,6 +76,18 @@ describe("routes", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Account ledger" })).toBeTruthy();
   });
 
+  it("renders the Review page at /review", () => {
+    renderAt("/review");
+
+    expect(screen.getByRole("heading", { level: 1, name: "Review queue" })).toBeTruthy();
+  });
+
+  it("marks the Review nav link as the current page on /review", () => {
+    renderAt("/review");
+
+    expect(screen.getByRole("link", { name: "Review" }).getAttribute("aria-current")).toBe("page");
+  });
+
   it("renders not found with a link home for an unknown path", () => {
     renderAt("/no-such-page");
 

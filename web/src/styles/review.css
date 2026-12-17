@@ -1,0 +1,85 @@
+/* Review queue page. The frame, page header, links and states are in layout.css; buttons,
+   badges, hints and feedback are shared from ledger.css. */
+
+/* Status filter: the nav pills, as a row of links under the page header */
+.point-pilot-review-filter { margin: 0 0 20px; }
+.point-pilot-review-filter ul { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+
+/* Holds its place only while it has something to say. */
+.point-pilot-feedback:empty { margin: 0; }
+
+/* Cards: stacked, separated by 1px hairlines, like the dashboard grid */
+.point-pilot-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--line);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.point-pilot-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px;
+  background: var(--bg);
+  font-size: 0.9rem;
+}
+/* Cards take focus only from Load more; show where reading continues. */
+.point-pilot-review-card:focus { outline: none; }
+.point-pilot-review-card:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.point-pilot-review-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.point-pilot-review-title { font-size: 1.05rem; font-weight: 500; margin: 0; }
+.point-pilot-review-meta { color: var(--muted); font-size: 0.8rem; margin: -8px 0 0; }
+
+.point-pilot-review-facts {
+  display: grid;
+  grid-template-columns: minmax(120px, max-content) 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+.point-pilot-review-facts dt { color: var(--muted); }
+.point-pilot-review-facts dd { margin: 0; }
+@media (max-width: 560px) {
+  .point-pilot-review-facts { grid-template-columns: 1fr; gap: 2px; }
+  .point-pilot-review-facts dd { margin-bottom: 8px; }
+}
+
+.point-pilot-review-subtitle { font-size: 0.9rem; font-weight: 500; margin: 4px 0 8px; }
+.point-pilot-review-choices,
+.point-pilot-review-outcome { border-top: 1px solid var(--line); padding-top: 12px; }
+.point-pilot-review-outcome p { margin: 0 0 6px; }
+
+.point-pilot-review-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 14px 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.point-pilot-review-actions li { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.point-pilot-review-action-name { font-weight: 500; }
+
+/* Discard is the one choice that loses the entry, so it doesn't share the solid style. */
+.point-pilot-button-quiet { color: var(--ink); background: transparent; border-color: var(--line); }
+
+.point-pilot-review-events { margin: 0 0 6px; padding-left: 18px; }
+.point-pilot-review-events li { margin-bottom: 2px; }
+
+.point-pilot-review-error {
+  color: var(--warn);
+  font-size: 0.85rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.point-pilot-review-error .point-pilot-link { color: inherit; }
+.point-pilot-review-outcome .point-pilot-warn { color: var(--warn); }
+.point-pilot-badge-first { margin-left: 0; }

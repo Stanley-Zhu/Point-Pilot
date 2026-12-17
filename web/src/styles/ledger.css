@@ -40,8 +40,11 @@
 .point-pilot-hint { color: var(--muted); font-size: 0.8rem; margin: 0; }
 .point-pilot-field-error { color: var(--warn); font-size: 0.8rem; font-weight: 500; margin: 0; }
 
-.point-pilot-form-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; }
+.point-pilot-form-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .point-pilot-form-status { margin: 0; color: var(--muted); font-size: 0.85rem; }
+/* Held, not added: warn-colored so it doesn't read as the usual confirmation. */
+.point-pilot-form-held { color: var(--warn); font-weight: 500; }
+.point-pilot-form-held .point-pilot-link { color: inherit; }
 .point-pilot-form-error {
   grid-column: 1 / -1;
   color: var(--warn);

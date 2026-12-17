@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { USE_SAMPLE, getJson, postJson, postJsonWithStatus } from "./client";
+import { ApiError, USE_SAMPLE, getJson, postJson, postJsonWithStatus } from "./client";
 import type { LedgerEventKind, LedgerEventRead, LedgerEventSource } from "./ledgerEvents";
 import type { SnapshotSource } from "./snapshots";
 
@@ -257,22 +257,44 @@ export async function resolveReviewItem(itemId: number, action: ReviewAction): P
   return postJson<ReviewItemRead>(`/review-items/${itemId}/resolution`, body);
 }
 
+/** How many items are pending, from the first page of the pending list (the nav's count).
+ * `more` is true when there are further pages, since the API sends no total. Null until loaded
+ * or after a failed load. Shares its query with the Review page's Pending list. */
+export function usePendingReviewCount(): { count: number; more: boolean } | null {
+  const pending = useReviewItems("pending");
+  const first = pending.data?.pages[0];
+  if (!first) return null;
+  return { count: first.review_items.length, more: first.next_cursor !== null };
+}
+
 /*
  * A resolution can write events, snapshots and transfers on any account, so every review list,
- * ledger, snapshot list and balance is refreshed. Settled, not just success: a 409 means the
- * item on screen is out of date too.
+ * ledger, snapshot list and balance is refreshed.
+ */
+export function useInvalidateAfterReview() {
+  const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["review-items"] }),
+      queryClient.invalidateQueries({ queryKey: ["events"] }),
+      queryClient.invalidateQueries({ queryKey: ["snapshots"] }),
+      queryClient.invalidateQueries({ queryKey: ["balances"] }),
+    ]);
+}
+
+/*
+ * Refreshes after success, and after a 422: the item stays pending, but the refusal usually
+ * follows a change elsewhere (a transfer the balance no longer covers), so its preview and the
+ * balances are refetched while its card, and the message on it, stay. A 409 is not refreshed
+ * here: refetching would drop the item from the Pending list and the message with it, so the
+ * card offers a Refresh button instead (useInvalidateAfterReview).
  */
 export function useResolveReviewItem() {
-  const queryClient = useQueryClient();
+  const invalidate = useInvalidateAfterReview();
   return useMutation({
     mutationFn: ({ itemId, action }: { itemId: number; action: ReviewAction }) =>
       resolveReviewItem(itemId, action),
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["review-items"] }),
-        queryClient.invalidateQueries({ queryKey: ["events"] }),
-        queryClient.invalidateQueries({ queryKey: ["snapshots"] }),
-        queryClient.invalidateQueries({ queryKey: ["balances"] }),
-      ]),
+    onSuccess: invalidate,
+    onError: (error) => (error instanceof ApiError && error.status === 422 ? invalidate() : undefined),
   });
 }
