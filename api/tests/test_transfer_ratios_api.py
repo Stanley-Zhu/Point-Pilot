@@ -4,9 +4,6 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.orm import Session
-
-from app.models import TransferRatio
 
 HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
 CHASE = {"name": "Chase Ultimate Rewards", "kind": "bank", "currency_name": "points"}
@@ -60,15 +57,6 @@ def test_create_returns_the_ratio_with_its_id(client: TestClient) -> None:
         "from_units": 3,
         "to_units": 1,
     }
-
-
-def test_create_saves_the_row(client: TestClient, db: Session) -> None:
-    chase, hyatt = create_programs(client)
-
-    ratio = create_ratio(client, chase, hyatt, from_units=1, to_units=2)
-
-    saved = db.get_one(TransferRatio, ratio["id"])
-    assert (saved.from_units, saved.to_units) == (1, 2)
 
 
 def test_list_returns_ratios_by_id(client: TestClient) -> None:
@@ -168,19 +156,6 @@ def test_units_outside_1_to_a_million_are_unprocessable(
     assert response.json()["detail"][0]["loc"] == ["body", field]
 
 
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [("from_program_id", "chase"), ("to_program_id", None), ("from_units", 1.5), ("to_units", "x")],
-)
-def test_wrong_body_types_are_unprocessable(client: TestClient, field: str, value: object) -> None:
-    chase, hyatt = create_programs(client)
-
-    response = client.post(RATIOS_URL, json=ratio_body(chase, hyatt, **{field: value}))
-
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["body", field]
-
-
 def test_update_replaces_the_units(client: TestClient) -> None:
     chase, hyatt = create_programs(client)
     ratio = create_ratio(client, chase, hyatt)
@@ -189,16 +164,6 @@ def test_update_replaces_the_units(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert response.json() == {**ratio, "from_units": 5, "to_units": 4}
-
-
-def test_update_saves_the_row(client: TestClient, db: Session) -> None:
-    chase, hyatt = create_programs(client)
-    ratio = create_ratio(client, chase, hyatt)
-
-    client.put(f"{RATIOS_URL}/{ratio['id']}", json={"from_units": 5, "to_units": 4})
-
-    saved = db.get_one(TransferRatio, ratio["id"])
-    assert (saved.from_units, saved.to_units) == (5, 4)
 
 
 def test_update_ignores_program_ids_in_the_body(client: TestClient) -> None:

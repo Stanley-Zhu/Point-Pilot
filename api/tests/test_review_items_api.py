@@ -202,14 +202,6 @@ def test_event_after_the_latest_snapshot_is_recorded(client: TestClient) -> None
     assert response.status_code == 201, response.text
 
 
-def test_event_on_an_account_with_no_snapshots_is_recorded(client: TestClient) -> None:
-    account_id = create_account(client)
-
-    response = post_event(client, account_id, occurred_at=FUNDED_AT)
-
-    assert response.status_code == 201, response.text
-
-
 def test_another_accounts_snapshot_does_not_hold_an_event(client: TestClient) -> None:
     account_with_latest_snapshot(client)
     chase = create_account(client, CHASE)

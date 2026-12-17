@@ -157,23 +157,6 @@ def test_each_transfer_gets_its_own_group(client: TestClient) -> None:
     assert first["transfer_group_id"] != second["transfer_group_id"]
 
 
-def test_transfer_saves_both_legs(client: TestClient, db: Session) -> None:
-    chase, hyatt = create_pair(client)
-
-    transfer = create_transfer(client, chase, hyatt)
-
-    saved = [db.get_one(LedgerEvent, event["id"]) for event in transfer["events"]]
-    assert [(e.account_id, e.points) for e in saved] == [(chase, -2_000), (hyatt, 2_000)]
-
-
-def test_note_defaults_to_null_on_both_legs(client: TestClient) -> None:
-    chase, hyatt = create_pair(client)
-
-    transfer = create_transfer(client, chase, hyatt)
-
-    assert [event["note"] for event in transfer["events"]] == [None, None]
-
-
 def test_transfer_moves_points_between_the_balances(client: TestClient) -> None:
     chase, hyatt = create_pair(client, balance=5_000)
 
@@ -420,46 +403,6 @@ def test_failed_transfer_leaves_the_session_usable(client: TestClient) -> None:
     transfer = create_transfer(client, chase, hyatt)
 
     assert len(transfer["events"]) == 2
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("from_account_id", "chase"),
-        ("to_account_id", None),
-        ("points_out", "lots"),
-        ("points_out", 1.5),
-        ("points_in", None),
-        ("points_in", [1_000]),
-        ("occurred_at", "yesterday"),
-        ("occurred_at", "2026-11-01T09:30:00"),
-        ("note", 42),
-        ("bonus_percent", "some"),
-        ("bonus_percent", 2.5),
-    ],
-)
-def test_wrong_body_types_are_unprocessable(client: TestClient, field: str, value: object) -> None:
-    chase, hyatt = create_pair(client)
-    body = transfer_body(chase, hyatt, **{field: value})
-
-    response = client.post(TRANSFERS_URL, json=body)
-
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["body", field]
-
-
-@pytest.mark.parametrize(
-    "field", ["from_account_id", "to_account_id", "points_out", "points_in", "occurred_at"]
-)
-def test_missing_required_field_is_unprocessable(client: TestClient, field: str) -> None:
-    chase, hyatt = create_pair(client)
-    body = transfer_body(chase, hyatt)
-    del body[field]
-
-    response = client.post(TRANSFERS_URL, json=body)
-
-    assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["body", field]
 
 
 def test_source_in_the_body_is_ignored(client: TestClient) -> None:

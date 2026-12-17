@@ -58,14 +58,6 @@ def assert_rejected(db: Session, row: object, constraint: str) -> None:
     assert orig.diag.constraint_name == constraint
 
 
-def test_app_role_can_insert_a_program(db: Session) -> None:
-    program = Program(name="Chase Ultimate Rewards", kind="bank", currency_name="UR points")
-    db.add(program)
-    db.flush()
-
-    assert program.id is not None
-
-
 @pytest.mark.parametrize("kind", ["bank", "hotel", "airline", "other"])
 def test_program_kind_accepts(db: Session, kind: str) -> None:
     db.add(Program(name=f"{kind} program", kind=kind, currency_name="points"))

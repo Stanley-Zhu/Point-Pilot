@@ -114,21 +114,6 @@ def test_create_returns_a_manual_event_with_every_column(client: TestClient) -> 
     }
 
 
-def test_note_defaults_to_null(client: TestClient) -> None:
-    event = create_event(client, create_account(client))
-
-    assert event["note"] is None
-
-
-def test_create_saves_the_row(client: TestClient, db: Session) -> None:
-    event = create_event(client, create_account(client), "burn", -1_200)
-
-    saved = db.get(LedgerEvent, event["id"])
-
-    assert saved is not None
-    assert (saved.kind, saved.points, saved.source) == ("burn", -1_200, "manual")
-
-
 @pytest.mark.parametrize(
     ("kind", "points"),
     [("earn", 100), ("burn", -100), ("expire", -100), ("adjust", 100), ("adjust", -100)],

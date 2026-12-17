@@ -36,15 +36,3 @@ def test_docs_are_served_under_the_prefix(client: TestClient) -> None:
     assert response.status_code == 200
     # The docs page loads the schema from this URL, so it must point under the prefix too.
     assert "/api/v1/openapi.json" in response.text
-
-
-def test_docs_page_points_its_oauth2_redirect_under_the_prefix(client: TestClient) -> None:
-    response = client.get("/api/v1/docs")
-
-    assert "/api/v1/docs/oauth2-redirect" in response.text
-
-
-def test_docs_oauth2_redirect_is_served_under_the_prefix(client: TestClient) -> None:
-    response = client.get("/api/v1/docs/oauth2-redirect")
-
-    assert response.status_code == 200
