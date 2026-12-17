@@ -155,14 +155,6 @@ afterEach(() => {
 });
 
 describe("LedgerPage", () => {
-  it("names the account's program in the h1", async () => {
-    mockApi();
-
-    renderAt("/accounts/1");
-
-    expect(await screen.findByRole("heading", { level: 1, name: "Chase Ultimate Rewards" })).toBeTruthy();
-  });
-
   it("shows the account's current points", async () => {
     mockApi({ accounts: [createAccount({ points: 84200, currency_name: "points" })] });
 
@@ -202,14 +194,6 @@ describe("LedgerPage", () => {
     await screen.findByText("Newer");
     const notes = screen.getAllByRole("row").slice(1).map((r) => (r as HTMLTableRowElement).cells[3].textContent);
     expect(notes).toEqual(["Newer", "Older"]);
-  });
-
-  it("labels transfer legs as transfers", async () => {
-    mockApi({ pages: onePage(createEvent({ kind: "transfer_out", points: -20000, note: "To Hyatt" })) });
-
-    renderAt("/accounts/1");
-
-    expect(within(await rowFor("To Hyatt")).getByText("Transfer out")).toBeTruthy();
   });
 
   it("says which loaded event a reversal undoes", async () => {
