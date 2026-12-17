@@ -110,6 +110,7 @@ def test_create_returns_a_manual_event_with_every_column(client: TestClient) -> 
         "transfer_group_id": None,
         "reverses_event_id": None,
         "snapshot_id": None,
+        "review_item_id": None,
     }
 
 
@@ -549,6 +550,7 @@ def test_reversal_writes_the_opposite_event_pointing_at_the_original(client: Tes
         "transfer_group_id": None,
         "reverses_event_id": original["id"],
         "snapshot_id": None,
+        "review_item_id": None,
     }
 
 

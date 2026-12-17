@@ -22,6 +22,7 @@ from app.ledger import (
     validate_transfer_ratio,
 )
 from app.models import Account, BalanceSnapshot, LedgerEvent, Program, TransferRatio
+from app.review_queue import submit_event, submit_transfer
 
 # After every opened_on the tests use, so funding an account never trips the date rule.
 EARNED_AT = datetime(2026, 12, 5, tzinfo=UTC)
@@ -248,14 +249,20 @@ def test_target_on_a_non_reversal_is_rejected(db: Session, account: Account) -> 
     assert_rejected(db, account, "reverses_event_id must be set", reverses_event_id=1)
 
 
-def test_reconciliation_event_without_a_snapshot_is_rejected(db: Session, account: Account) -> None:
+def test_reconciliation_event_without_a_snapshot_or_review_item_is_rejected(
+    db: Session, account: Account
+) -> None:
     assert_rejected(
-        db, account, "snapshot_id must be set on reconciliation", kind="adjust", source="reconciliation"
+        db,
+        account,
+        "snapshot_id or review_item_id must be set on reconciliation",
+        kind="adjust",
+        source="reconciliation",
     )
 
 
 def test_snapshot_on_a_non_reconciliation_event_is_rejected(db: Session, account: Account) -> None:
-    with pytest.raises(LedgerRuleError, match="snapshot_id must be set on reconciliation"):
+    with pytest.raises(LedgerRuleError, match="snapshot_id must be set only on reconciliation"):
         record_event(
             db,
             account,
@@ -268,6 +275,36 @@ def test_snapshot_on_a_non_reconciliation_event_is_rejected(db: Session, account
 
     db.flush()
     assert event_count(db) == 0
+
+
+def test_reconciliation_adjust_linked_to_a_review_item_is_accepted(
+    db: Session, account: Account
+) -> None:
+    event = record_event(
+        db,
+        account,
+        kind="adjust",
+        points=-100,
+        occurred_at=datetime(2026, 11, 1, tzinfo=UTC),
+        source="reconciliation",
+        review_item_id=1,
+    )
+
+    assert (event.snapshot_id, event.review_item_id) == (None, 1)
+
+
+def test_review_item_on_a_reversal_is_rejected(db: Session, account: Account) -> None:
+    with pytest.raises(LedgerRuleError, match="review_item_id must not be set on reversal"):
+        record_event(
+            db,
+            account,
+            kind="reversal",
+            points=-100,
+            occurred_at=datetime(2026, 11, 1, tzinfo=UTC),
+            source="manual",
+            reverses_event_id=1,
+            review_item_id=1,
+        )
 
 
 def test_reconciliation_event_that_is_not_an_adjust_is_rejected(
@@ -703,6 +740,35 @@ def test_record_transfer_locks_the_source_account_before_reading_its_balance(
     assert lock < balance
 
 
+def test_submit_transfer_locks_both_accounts_in_id_order_before_reading_snapshots(
+    db: Session, account: Account, other_account: Account
+) -> None:
+    statements: list[str] = []
+    params: list[Any] = []
+
+    def capture(*args: Any) -> None:
+        statements.append(str(args[2]))
+        params.append(args[3])
+
+    listen(db.connection(), "before_cursor_execute", capture)
+
+    submit_transfer(
+        db,
+        other_account,
+        account,
+        points_out=3_000,
+        points_in=1_000,
+        occurred_at=datetime(2026, 12, 6, tzinfo=UTC),
+        source="manual",
+    )
+
+    locks = [i for i, sql in enumerate(statements) if "FOR NO KEY UPDATE" in sql]
+    snapshots = next(i for i, sql in enumerate(statements) if "FROM balance_snapshots" in sql)
+    locked_ids = [next(iter(params[i].values())) for i in locks[:2]]
+    assert locked_ids == sorted([account.id, other_account.id])
+    assert locks[1] < snapshots
+
+
 @pytest.mark.parametrize(
     ("from_units", "to_units", "message"),
     [
@@ -930,3 +996,21 @@ def test_reverse_operation_of_a_reconciliation_adjust_reverses_only_it(
     assert [(r.reverses_event_id, r.points, r.snapshot_id) for r in reversals] == [
         (recorded.adjust.id, 1_000, None)
     ]
+
+
+def test_submit_event_locks_the_account_before_reading_its_latest_snapshot(
+    db: Session, account: Account
+) -> None:
+    statements: list[str] = []
+
+    def capture(*args: Any) -> None:
+        statements.append(str(args[2]))
+
+    listen(db.connection(), "before_cursor_execute", capture)
+
+    submit_event(db, account, kind="earn", points=100, occurred_at=EARNED_AT, source="manual")
+
+    lock = next(i for i, sql in enumerate(statements) if "FOR NO KEY UPDATE" in sql)
+    latest = next(i for i, sql in enumerate(statements) if "FROM balance_snapshots" in sql)
+    assert "FROM accounts" in statements[lock]
+    assert lock < latest

@@ -201,6 +201,7 @@ def test_adjust_is_a_reconciliation_adjust_linked_to_the_snapshot(client: TestCl
         "transfer_group_id": None,
         "reverses_event_id": None,
         "snapshot_id": recorded["snapshot"]["id"],
+        "review_item_id": None,
     }
 
 
@@ -720,20 +721,20 @@ def test_reentering_a_statement_after_undoing_its_adjust_adjusts_again(client: T
 # Order
 
 
-def test_snapshot_older_than_the_latest_is_unprocessable(client: TestClient) -> None:
+def test_snapshot_older_than_the_latest_is_held_for_review(client: TestClient) -> None:
     account_id = create_account(client)
-    create_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
+    latest = create_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
 
     response = post_snapshot(client, account_id, 100, balance_as_of="2026-12-01T00:00:00Z")
 
-    assert response.status_code == 422
-    assert response.json()["detail"] == (
-        f"balance_as_of must not be before account {account_id}'s latest snapshot, "
-        "as of 2026-12-10T00:00:00+00:00."
-    )
+    assert response.status_code == 202, response.text
+    item = response.json()
+    assert (item["kind"], item["status"]) == ("snapshot", "pending")
+    assert item["request"]["balance_as_of"] == "2026-12-01T00:00:00Z"
+    assert [c["snapshot_id"] for c in item["conflicts"]] == [latest["snapshot"]["id"]]
 
 
-def test_rejected_older_snapshot_does_not_double_count_the_gap(client: TestClient) -> None:
+def test_held_older_snapshot_does_not_double_count_the_gap(client: TestClient) -> None:
     account_id = create_account(client)
     create_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
 
@@ -742,7 +743,7 @@ def test_rejected_older_snapshot_does_not_double_count_the_gap(client: TestClien
     assert points_of(client, account_id) == 100
 
 
-def test_rejected_older_snapshot_saves_nothing(client: TestClient, db: Session) -> None:
+def test_held_older_snapshot_saves_no_snapshot_or_event(client: TestClient, db: Session) -> None:
     account_id = create_account(client)
     create_snapshot(client, account_id, 100, balance_as_of="2026-12-10T00:00:00Z")
     before = (snapshot_count(db), event_count(db))
@@ -794,7 +795,7 @@ def test_second_adjust_for_a_snapshot_is_a_conflict(
         )
         return recorded
 
-    monkeypatch.setattr(balance_snapshots, "record_snapshot", record_a_second_adjust)
+    monkeypatch.setattr(balance_snapshots, "submit_snapshot", record_a_second_adjust)
 
     response = post_snapshot(client, account_id, 1_000)
 

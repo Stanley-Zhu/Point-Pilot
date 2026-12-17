@@ -9,7 +9,15 @@ from sqlalchemy import Executable, delete, text, update
 from sqlalchemy.exc import IntegrityError, ProgrammingError
 from sqlalchemy.orm import Session
 
-from app.models import Account, BalanceSnapshot, LedgerEvent, Program, TransferRatio
+from app.models import (
+    Account,
+    BalanceSnapshot,
+    LedgerEvent,
+    Program,
+    ReviewItem,
+    ReviewResolution,
+    TransferRatio,
+)
 
 OPENED_ON = date(2020, 1, 1)
 
@@ -198,6 +206,67 @@ def test_a_snapshot_can_have_only_one_adjust(db: Session, account: Account) -> N
     assert_rejected(db, second, "uq_ledger_events_snapshot_id")
 
 
+def make_review_item(db: Session, account: Account, kind: str = "event") -> ReviewItem:
+    item = ReviewItem(kind=kind, account_id=account.id, request={})
+    db.add(item)
+    db.flush()
+    return item
+
+
+def test_review_item_kind_must_be_known(db: Session, account: Account) -> None:
+    item = ReviewItem(kind="refund", account_id=account.id, request={})
+    assert_rejected(db, item, "ck_review_items_kind")
+
+
+def test_resolution_action_must_be_known(db: Session, account: Account) -> None:
+    item = make_review_item(db, account)
+
+    resolution = ReviewResolution(review_item_id=item.id, action="approve")
+    assert_rejected(db, resolution, "ck_review_resolutions_action")
+
+
+def test_a_review_item_can_be_resolved_only_once(db: Session, account: Account) -> None:
+    item = make_review_item(db, account)
+    db.add(ReviewResolution(review_item_id=item.id, action="missing"))
+    db.flush()
+    # A new session's view: the first resolution isn't in this identity map.
+    db.expunge_all()
+
+    second = ReviewResolution(review_item_id=item.id, action="dismiss")
+    assert_rejected(db, second, "pk_review_resolutions")
+
+
+def test_an_event_can_link_only_to_a_resolved_review_item(db: Session, account: Account) -> None:
+    item = make_review_item(db, account)
+
+    event = make_event(account, review_item_id=item.id)
+    assert_rejected(db, event, "fk_ledger_events_review_item_id_review_resolutions")
+
+
+def test_events_can_link_to_a_resolved_review_item(db: Session, account: Account) -> None:
+    item = make_review_item(db, account)
+    db.add(ReviewResolution(review_item_id=item.id, action="missing"))
+    db.flush()
+
+    db.add_all([make_event(account, review_item_id=item.id) for _ in range(2)])
+    db.flush()
+
+
+def test_a_snapshot_is_stored_by_only_one_resolution(db: Session, account: Account) -> None:
+    snapshot = BalanceSnapshot(
+        account_id=account.id, points=0, balance_as_of=datetime.now(UTC), source="manual"
+    )
+    first = make_review_item(db, account, "snapshot")
+    second = make_review_item(db, account, "snapshot")
+    db.add(snapshot)
+    db.flush()
+    db.add(ReviewResolution(review_item_id=first.id, action="history", snapshot_id=snapshot.id))
+    db.flush()
+
+    duplicate = ReviewResolution(review_item_id=second.id, action="history", snapshot_id=snapshot.id)
+    assert_rejected(db, duplicate, "uq_review_resolutions_snapshot_id")
+
+
 def test_reimporting_the_same_row_is_rejected(db: Session, account: Account) -> None:
     db.add(make_event(account, source="csv", external_ref="row-1"))
     db.flush()
@@ -218,8 +287,21 @@ def test_events_without_external_ref_never_conflict(db: Session, account: Accoun
         delete(LedgerEvent),
         update(BalanceSnapshot).values(points=0),
         delete(BalanceSnapshot),
+        update(ReviewItem).values(kind="event"),
+        delete(ReviewItem),
+        update(ReviewResolution).values(action="dismiss"),
+        delete(ReviewResolution),
     ],
-    ids=["update ledger_events", "delete ledger_events", "update snapshots", "delete snapshots"],
+    ids=[
+        "update ledger_events",
+        "delete ledger_events",
+        "update snapshots",
+        "delete snapshots",
+        "update review_items",
+        "delete review_items",
+        "update review_resolutions",
+        "delete review_resolutions",
+    ],
 )
 def test_app_role_cannot_change_history(db: Session, statement: Executable) -> None:
     # Postgres checks privileges before it looks for rows, so no rows are needed.

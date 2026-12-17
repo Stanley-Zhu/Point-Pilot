@@ -4,20 +4,25 @@ Recording a snapshot also reconciles the ledger: if the ledger balance as of the
 balance_as_of differs, app.ledger.record_snapshot writes one reconciliation adjust to close the
 gap. Snapshots are history, like events: there is no update or delete. Undoing the adjust goes
 through the events' reversal route and leaves the snapshot in place, with adjust_reversed true.
+A snapshot older than the account's latest one is held for review instead (202, see
+app/review_queue.py).
 """
 
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Path, Query, status
+from fastapi.responses import JSONResponse
 from psycopg import errors
 from sqlalchemy import Select, and_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.db import DbSession
-from app.ledger import LedgerRuleError, record_snapshot
-from app.models import Account, BalanceSnapshot, LedgerEvent
+from app.ledger import LedgerRuleError
+from app.models import Account, BalanceSnapshot, LedgerEvent, ReviewItem
 from app.pagination import BIGINT_MAX, decode_cursor, encode_cursor
+from app.review_queue import submit_snapshot
+from app.routes.review_items import HELD_RESPONSES, held_response
 from app.schemas.balance_snapshot import (
     BalanceSnapshotCreate,
     BalanceSnapshotPage,
@@ -98,11 +103,17 @@ def list_snapshots(
     )
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    response_model=RecordedSnapshotRead,
+    responses=HELD_RESPONSES,
+)
 def create_snapshot(
     account_id: AccountId, body: BalanceSnapshotCreate, db: DbSession
-) -> RecordedSnapshotRead:
-    """Record the balance a program reports, with a reconciliation adjust if the ledger differs.
+) -> RecordedSnapshotRead | JSONResponse:
+    """Record the balance a program reports, with a reconciliation adjust if the ledger differs
+    (201), or hold it for review (202) if it is older than the account's latest snapshot.
 
     The snapshot and its adjust are committed together, or neither. Closed accounts accept
     snapshots too, as they accept events, so a closing statement can still correct the ledger.
@@ -113,9 +124,9 @@ def create_snapshot(
     if account is None:
         raise account_not_found(account_id)
     try:
-        recorded = record_snapshot(db, account, source="manual", **body.model_dump())
+        recorded = submit_snapshot(db, account, source="manual", **body.model_dump())
     except LedgerRuleError as exc:
-        # Releases the account row's lock, if record_snapshot took it.
+        # Releases the account row's lock, if submit_snapshot took it.
         db.rollback()
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     try:
@@ -132,6 +143,8 @@ def create_snapshot(
                 status.HTTP_409_CONFLICT, "The snapshot already has a reconciliation adjust."
             ) from exc
         raise
+    if isinstance(recorded, ReviewItem):
+        return held_response(db, recorded)
     snapshot = db.execute(
         snapshots_of(account_id).where(BalanceSnapshot.id == recorded.snapshot.id)
     ).one()

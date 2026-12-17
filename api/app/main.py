@@ -8,6 +8,7 @@ from app.routes import (
     balances,
     ledger_events,
     programs,
+    review_items,
     transfer_ratios,
     transfers,
 )
@@ -35,6 +36,7 @@ api.include_router(balance_snapshots.router)
 api.include_router(transfers.router)
 api.include_router(transfer_ratios.router)
 api.include_router(balances.router)
+api.include_router(review_items.router)
 
 
 @api.get("/health")

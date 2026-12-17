@@ -63,6 +63,8 @@ class LedgerEventRead(BaseModel):
     transfer_group_id: uuid.UUID | None
     reverses_event_id: int | None
     snapshot_id: int | None
+    # Set on every event a review item's resolution wrote; undoing any of them undoes them all.
+    review_item_id: int | None
 
 
 class LedgerEventPage(BaseModel):
