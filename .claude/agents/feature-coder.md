@@ -24,7 +24,8 @@ features belong to `ui-coder`, apart from the API mirrors noted below.
 - Never edit a changeset that has already been applied; add a new one instead.
 - The ledger is append-only: never UPDATE or DELETE `ledger_events`.
 - Write tests in the house style: TestClient, small `create...` helpers, one behavior per
-  test, descriptive names, blank lines between arrange, act and assert.
+  test, descriptive names, blank lines between arrange, act and assert. Follow the test
+  priorities in `CLAUDE.md`: critical behavior and edge cases first, no trivial tests.
 - If you change an API request or response shape, also update the matching TypeScript
   mirrors in `web/src/api/*.ts` and the sample data, so the contract stays in step. Leave
   screens and components (`web/src/pages/`, `web/src/components/`) to `ui-coder`.

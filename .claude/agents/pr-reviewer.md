@@ -26,7 +26,8 @@ Leave gitignored caches alone.
    - Liquibase/model drift: every schema change has a new numbered changeset with a rollback,
      included from the master, plus the matching model change; no applied changeset edited.
    - Test quality: one behavior per test, house style, and would each test fail if the code
-     were wrong?
+     were wrong? Are critical behavior and edge cases covered? Flag trivial tests (see
+     `CLAUDE.md`) as NIT.
    - `README.md` accuracy, especially the API table and repo layout.
    - The contract with `web/src`: field names, shapes and status codes the frontend relies on.
    - CI, tooling and agent/config changes (`.github/`, `.claude/`, `CLAUDE.md`, `docker/`):
