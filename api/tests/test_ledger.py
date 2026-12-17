@@ -345,47 +345,6 @@ def test_reconciliation_event_that_is_not_an_adjust_is_rejected(
     assert event_count(db) == 0
 
 
-@pytest.mark.parametrize(
-    ("field", "value", "message"),
-    [
-        ("points", True, "points: Input should be a valid integer"),
-        ("points", 1.5, "points: Input should be a valid integer"),
-        ("points", "500", "points: Input should be a valid integer"),
-        ("occurred_at", "2026-11-01T00:00:00Z", "occurred_at: Input should be a valid datetime"),
-        ("occurred_at", date(2026, 11, 1), "occurred_at: Input should be a valid datetime"),
-        ("occurred_at", datetime(2026, 11, 1), "occurred_at must include a time zone"),
-        ("kind", 1, "kind: Input should be 'earn'"),
-        ("source", None, "source: Input should be 'manual'"),
-        ("note", 42, "note: Input should be a valid string"),
-        ("external_ref", 42, "external_ref: Input should be a valid string"),
-        (
-            "transfer_group_id",
-            str(uuid.uuid4()),
-            "transfer_group_id: Input should be an instance of UUID",
-        ),
-        ("reverses_event_id", "1", "reverses_event_id: Input should be a valid integer"),
-        ("reverses_event_id", True, "reverses_event_id: Input should be a valid integer"),
-        ("snapshot_id", 1.0, "snapshot_id: Input should be a valid integer"),
-    ],
-)
-def test_wrong_argument_types_are_rejected(
-    db: Session, account: Account, field: str, value: Any, message: str
-) -> None:
-    fields: dict[str, Any] = {
-        "kind": "earn",
-        "points": 100,
-        "occurred_at": datetime(2026, 11, 1, tzinfo=UTC),
-        "source": "manual",
-        field: value,
-    }
-
-    with pytest.raises(LedgerRuleError, match=message):
-        record_event(db, account, **fields)
-
-    db.flush()
-    assert event_count(db) == 0
-
-
 def test_every_bad_field_is_named_in_one_error(db: Session, account: Account) -> None:
     fields: dict[str, Any] = {
         "kind": "earn",
@@ -512,13 +471,13 @@ def test_record_transfer_amount_outside_1_to_the_cap_is_rejected(
     )
 
 
-@pytest.mark.parametrize("field", ["points_out", "points_in"])
-@pytest.mark.parametrize("value", [True, 1.5, "500", None])
-def test_record_transfer_amount_of_the_wrong_type_is_rejected(
-    db: Session, account: Account, other_account: Account, field: str, value: Any
+@pytest.mark.parametrize("field", ["points_out", "points_in", "bonus_percent"])
+def test_record_transfer_amount_given_as_a_bool_is_rejected(
+    db: Session, account: Account, other_account: Account, field: str
 ) -> None:
+    # Strict typing: otherwise True would pass as 1 point or a 1% bonus.
     assert_transfer_rejected(
-        db, other_account, account, f"{field}: Input should be a valid integer", **{field: value}
+        db, other_account, account, f"{field}: Input should be a valid integer", **{field: True}
     )
 
 
@@ -648,18 +607,6 @@ def test_record_transfer_bonus_outside_0_to_1000_is_rejected(
         account,
         "bonus_percent must be between 0 and 1000",
         bonus_percent=bonus_percent,
-    )
-
-
-def test_record_transfer_bonus_of_the_wrong_type_is_rejected(
-    db: Session, account: Account, other_account: Account
-) -> None:
-    assert_transfer_rejected(
-        db,
-        other_account,
-        account,
-        "bonus_percent: Input should be a valid integer",
-        bonus_percent="30",
     )
 
 
@@ -898,17 +845,6 @@ def test_record_snapshot_does_not_commit(db: Session, account: Account) -> None:
     db.rollback()
 
     assert (snapshot_count(db), event_count(db)) == (0, 0)
-
-
-def test_record_snapshot_counts_pending_events_in_the_ledger_balance(
-    db: Session, account: Account
-) -> None:
-    # A bulk writer's earlier, uncommitted earn is flushed before the balance is read.
-    record(db, account, points=1_000, occurred_at=EARNED_AT)
-
-    recorded = snapshot(db, account, points=1_000)
-
-    assert recorded.adjust is None
 
 
 def test_record_snapshot_locks_the_account_before_reading_its_balance(

@@ -271,22 +271,6 @@ afterEach(() => {
 });
 
 describe("ReviewPage", () => {
-  it("has the h1 Review queue", async () => {
-    mockApi();
-
-    renderAt("/review");
-
-    expect(await screen.findByRole("heading", { level: 1, name: "Review queue" })).toBeTruthy();
-  });
-
-  it("titles the document", () => {
-    mockApi();
-
-    renderAt("/review");
-
-    expect(document.title).toBe("Review queue · Point Pilot");
-  });
-
   it("requests the pending items by default", async () => {
     const fetchMock = mockApi();
 

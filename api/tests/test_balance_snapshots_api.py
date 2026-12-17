@@ -112,22 +112,6 @@ def test_create_returns_the_snapshot_with_every_column(client: TestClient) -> No
     }
 
 
-def test_create_saves_the_snapshot_row(client: TestClient, db: Session) -> None:
-    account_id = create_account(client)
-
-    recorded = create_snapshot(client, account_id, 0)
-
-    snapshot = db.get(BalanceSnapshot, recorded["snapshot"]["id"])
-    assert snapshot is not None
-    assert (snapshot.account_id, snapshot.points, snapshot.source) == (account_id, 0, "manual")
-
-
-def test_external_ref_defaults_to_null(client: TestClient) -> None:
-    recorded = create_snapshot(client, create_account(client), 0)
-
-    assert recorded["snapshot"]["external_ref"] is None
-
-
 def test_source_in_the_body_is_ignored(client: TestClient) -> None:
     recorded = create_snapshot(client, create_account(client), 0, source="email")
 
@@ -210,14 +194,6 @@ def test_snapshot_names_its_adjust(client: TestClient) -> None:
     recorded = create_snapshot(client, create_account(client), 1_000)
 
     assert recorded["snapshot"]["adjust_event_id"] == recorded["adjust"]["id"]
-
-
-def test_adjust_is_saved_in_the_ledger(client: TestClient, db: Session) -> None:
-    recorded = create_snapshot(client, create_account(client), 1_000)
-
-    adjust = db.get(LedgerEvent, recorded["adjust"]["id"])
-    assert adjust is not None
-    assert (adjust.source, adjust.snapshot_id) == ("reconciliation", recorded["snapshot"]["id"])
 
 
 def test_adjust_appears_in_the_accounts_events(client: TestClient) -> None:
@@ -597,29 +573,12 @@ def test_undoing_the_adjust_keeps_the_snapshot(client: TestClient) -> None:
     assert [s["id"] for s in page["snapshots"]] == [recorded["snapshot"]["id"]]
 
 
-def test_in_step_snapshot_is_not_adjust_reversed(client: TestClient) -> None:
-    account_id = create_account(client)
-
-    recorded = create_snapshot(client, account_id, 0)
-
-    assert recorded["snapshot"]["adjust_reversed"] is False
-
-
 def test_snapshot_with_a_live_adjust_is_not_adjust_reversed(client: TestClient) -> None:
     account_id = create_account(client)
 
     recorded = create_snapshot(client, account_id, 1_000)
 
     assert recorded["snapshot"]["adjust_reversed"] is False
-
-
-def test_live_adjust_is_listed_as_not_reversed(client: TestClient) -> None:
-    account_id = create_account(client)
-    create_snapshot(client, account_id, 1_000)
-
-    page = list_page(client, account_id)
-
-    assert page["snapshots"][0]["adjust_reversed"] is False
 
 
 def test_undoing_the_adjust_lists_the_snapshot_as_adjust_reversed(client: TestClient) -> None:

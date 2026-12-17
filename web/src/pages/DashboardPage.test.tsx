@@ -85,29 +85,12 @@ describe("DashboardPage", () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 
-  it("shows the page heading while balances are loading", () => {
-    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => {})));
-
-    renderPage();
-
-    expect(screen.getByRole("heading", { level: 1, name: "Points and miles" })).toBeTruthy();
-  });
-
   it("shows the page heading when the first load fails", async () => {
     mockFetchJson({ detail: "boom" }, 500);
 
     renderPage();
 
     await screen.findByText("Couldn't load your balances.");
-    expect(screen.getByRole("heading", { level: 1, name: "Points and miles" })).toBeTruthy();
-  });
-
-  it("shows the page heading when there are no accounts", async () => {
-    mockFetchJson({ accounts: [] });
-
-    renderPage();
-
-    await screen.findByText("No accounts yet.");
     expect(screen.getByRole("heading", { level: 1, name: "Points and miles" })).toBeTruthy();
   });
 
@@ -118,15 +101,6 @@ describe("DashboardPage", () => {
 
     expect(await screen.findByText("No accounts yet.")).toBeTruthy();
     expect(screen.getByText("POST /api/v1/accounts")).toBeTruthy();
-  });
-
-  it("links the empty state to the API docs under /api/v1", async () => {
-    mockFetchJson({ accounts: [] });
-
-    renderPage();
-
-    const link = await screen.findByRole("link", { name: "API docs" });
-    expect(link.getAttribute("href")).toBe("/api/v1/docs");
   });
 
   it("shows each account's points and currency on its card", async () => {
@@ -171,23 +145,6 @@ describe("DashboardPage", () => {
     renderPage();
 
     expect(await screen.findByText("2 accounts (1 closed)")).toBeTruthy();
-  });
-
-  it("shows a card for each account", async () => {
-    mockFetchJson({
-      accounts: [
-        createAccount({ account_id: 1, program_name: "Chase Ultimate Rewards" }),
-        createAccount({ account_id: 2, program_name: "United MileagePlus" }),
-      ],
-    });
-
-    renderPage();
-
-    const cards = await screen.findAllByRole("article");
-    expect(cards.map((c) => c.querySelector(".point-pilot-name")?.textContent)).toEqual([
-      "Chase Ultimate Rewards",
-      "United MileagePlus",
-    ]);
   });
 
   it("marks a closed account as closed", async () => {

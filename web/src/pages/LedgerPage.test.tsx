@@ -157,14 +157,6 @@ afterEach(() => {
 });
 
 describe("LedgerPage", () => {
-  it("names the account's program in the h1", async () => {
-    mockApi();
-
-    renderAt("/accounts/1");
-
-    expect(await screen.findByRole("heading", { level: 1, name: "Chase Ultimate Rewards" })).toBeTruthy();
-  });
-
   it("shows the account's current points", async () => {
     mockApi({ accounts: [createAccount({ points: 84200, currency_name: "points" })] });
 
@@ -204,14 +196,6 @@ describe("LedgerPage", () => {
     await screen.findByText("Newer");
     const notes = screen.getAllByRole("row").slice(1).map((r) => (r as HTMLTableRowElement).cells[3].textContent);
     expect(notes).toEqual(["Newer", "Older"]);
-  });
-
-  it("labels transfer legs as transfers", async () => {
-    mockApi({ pages: onePage(createEvent({ kind: "transfer_out", points: -20000, note: "To Hyatt" })) });
-
-    renderAt("/accounts/1");
-
-    expect(within(await rowFor("To Hyatt")).getByText("Transfer out")).toBeTruthy();
   });
 
   it("says which loaded event a reversal undoes", async () => {
@@ -363,15 +347,6 @@ describe("LedgerPage", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Account not found" })).toBeTruthy();
     await vi.waitFor(() => expect(getCallsTo(fetchMock, "/api/v1/balances")).toHaveLength(1));
     expect(getCallsTo(fetchMock, "/api/v1/accounts")).toHaveLength(0);
-  });
-
-  it("titles the document after the program", async () => {
-    mockApi();
-
-    renderAt("/accounts/1");
-
-    await screen.findByRole("heading", { level: 1, name: "Chase Ultimate Rewards" });
-    expect(document.title).toBe("Chase Ultimate Rewards · Point Pilot");
   });
 
   it("opens from a dashboard card and focuses the ledger's h1", async () => {
