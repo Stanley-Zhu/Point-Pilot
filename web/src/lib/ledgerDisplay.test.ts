@@ -25,6 +25,7 @@ function createEvent(overrides: Partial<LedgerEventRead> = {}): LedgerEventRead 
     reverses_event_id: null,
     snapshot_id: null,
     review_item_id: null,
+    review_resolution_id: null,
     ...overrides,
   };
 }

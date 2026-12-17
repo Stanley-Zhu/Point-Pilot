@@ -8,3 +8,10 @@ docs/*
 # Secrets
 .env
 *.local
+
+node_modules
+.idea
+
+# gitnexus files
+.mcp.json
+AGENTS.md

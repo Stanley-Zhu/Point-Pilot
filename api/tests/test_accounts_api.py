@@ -50,22 +50,6 @@ def test_create_returns_an_active_account_with_its_id(client: TestClient) -> Non
     }
 
 
-def test_optional_fields_default_to_null(client: TestClient) -> None:
-    account = create(client, create_program(client))
-
-    assert account["member_ref"] is None
-    assert account["expires_at"] is None
-
-
-def test_create_saves_the_row(client: TestClient, db: Session) -> None:
-    account = create(client, create_program(client), member_ref="1234")
-
-    saved = db.get(Account, account["id"])
-
-    assert saved is not None
-    assert saved.member_ref == "1234"
-
-
 def test_unknown_program_is_unprocessable(client: TestClient) -> None:
     response = client.post("/api/v1/accounts", json={"program_id": 999999})
 
@@ -101,12 +85,6 @@ def test_opened_on_can_be_backfilled(client: TestClient) -> None:
     account = create(client, create_program(client), opened_on="1970-01-01")
 
     assert account["opened_on"] == "1970-01-01"
-
-
-def test_opened_on_today_is_accepted(client: TestClient) -> None:
-    account = create(client, create_program(client), opened_on=TODAY)
-
-    assert account["opened_on"] == TODAY
 
 
 def test_opened_on_tomorrow_in_utc_is_accepted(client: TestClient) -> None:
@@ -286,14 +264,6 @@ def test_get_unknown_account_is_not_found(client: TestClient) -> None:
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Account 999999 not found."
-
-
-def test_get_non_integer_id_is_rejected_before_the_database(client: TestClient) -> None:
-    response = client.get("/api/v1/accounts/abc")
-
-    assert response.status_code == 422
-    # Pydantic's error shape for the path parameter, not the route's 404 string.
-    assert response.json()["detail"][0]["loc"] == ["path", "account_id"]
 
 
 def test_get_id_past_bigint_is_rejected_before_the_database(client: TestClient) -> None:

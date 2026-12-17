@@ -18,6 +18,8 @@ database roles, setup and the API table. Do not duplicate them here; keep README
 - Comments explain *why*, not what.
 - The ledger is append-only: never UPDATE or DELETE `ledger_events`. Undo writes a reversal
   event. The `pointpilot_admin` role has no grant to do otherwise.
+  One exception: a Liquibase changeset (run as `pointpilot_owner`) may backfill a column it
+  adds in the same changeset, as 010 does; it never changes an existing value.
 - Every schema change is a new Liquibase SQL changeset in `api/db/changelog/changes/`
   (numbered, with a rollback, included from the master) AND the matching model change.
   `tests/test_schema_drift.py` fails if the two disagree. Never edit an applied changeset.

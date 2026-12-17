@@ -3,7 +3,8 @@
 Recording a snapshot also reconciles the ledger: if the ledger balance as of the snapshot's
 balance_as_of differs, app.ledger.record_snapshot writes one reconciliation adjust to close the
 gap. Snapshots are history, like events: there is no update or delete. Undoing the adjust goes
-through the events' reversal route and leaves the snapshot in place, with adjust_reversed true.
+through the events' reversal route and leaves the snapshot in place, with adjust_reversed true
+until another adjust for it (a re-decided review item's) is in force.
 A snapshot older than the account's latest one is held for review instead (202, see
 app/review_queue.py).
 """
@@ -13,13 +14,13 @@ from typing import Annotated
 from fastapi import APIRouter, HTTPException, Path, Query, status
 from fastapi.responses import JSONResponse
 from psycopg import errors
-from sqlalchemy import Select, and_, select, tuple_
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.db import DbSession
 from app.ledger import LedgerRuleError
-from app.models import Account, BalanceSnapshot, LedgerEvent, ReviewItem
+from app.models import Account, BalanceSnapshot, LedgerEvent, ReviewItem, ReviewResolution
 from app.pagination import BIGINT_MAX, decode_cursor, encode_cursor
 from app.review_queue import submit_snapshot
 from app.routes.review_items import HELD_RESPONSES, held_response
@@ -41,35 +42,68 @@ def account_not_found(account_id: int) -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, f"Account {account_id} not found.")
 
 
-def snapshots_of(account_id: int) -> Select:
-    """The account's snapshots, each with its adjust's id as adjust_event_id (null if none) and
-    adjust_reversed (whether that adjust has been undone).
-
-    Only reconciliation adjusts carry a snapshot_id, and uq_ledger_events_snapshot_id allows at
-    most one per snapshot, so the first join never repeats a snapshot. It also matches on
-    account_id, so Postgres can use the account index on ledger_events instead of scanning the
-    whole table. The second join finds the adjust's reversal; uq_ledger_events_reverses_event_id
-    allows at most one per event, so it can't repeat a snapshot either, and keyset paging, which
-    assumes one row per snapshot, stays correct.
+def _adjust_for_snapshot(adjust: type[LedgerEvent]) -> ColumnElement[bool]:
+    """Whether the event is a reconciliation adjust for the enclosing query's snapshot: the
+    snapshot's own adjust (snapshot_id), or the +gap adjust of any resolution of the review item
+    that stored it. A re-decided `adjust` can't carry snapshot_id (uq_ledger_events_snapshot_id,
+    held by the undone first adjust), so it is matched by its resolution, account and date. Its
+    -gap leg is dated a strictly later snapshot's balance_as_of, so the date match is exact.
     """
-    # Aliased, since both joins are to ledger_events.
-    reversal = aliased(LedgerEvent)
-    return (
-        select(
-            *BalanceSnapshot.__table__.columns,
-            LedgerEvent.id.label("adjust_event_id"),
-            reversal.id.is_not(None).label("adjust_reversed"),
-        )
-        .outerjoin(
-            LedgerEvent,
+    stored_by = aliased(ReviewResolution)
+    same_item = aliased(ReviewResolution)
+    return and_(
+        adjust.account_id == BalanceSnapshot.account_id,
+        adjust.kind == "adjust",
+        or_(
+            adjust.snapshot_id == BalanceSnapshot.id,
             and_(
-                LedgerEvent.account_id == BalanceSnapshot.account_id,
-                LedgerEvent.snapshot_id == BalanceSnapshot.id,
+                adjust.occurred_at == BalanceSnapshot.balance_as_of,
+                select(same_item.id)
+                .join(stored_by, stored_by.review_item_id == same_item.review_item_id)
+                .where(
+                    stored_by.snapshot_id == BalanceSnapshot.id,
+                    same_item.id == adjust.review_resolution_id,
+                )
+                # Two levels down from the snapshot query, past auto-correlation's reach.
+                .correlate(BalanceSnapshot, adjust)
+                .exists(),
             ),
-        )
-        .outerjoin(reversal, reversal.reverses_event_id == LedgerEvent.id)
-        .where(BalanceSnapshot.account_id == account_id)
+        ),
     )
+
+
+def snapshots_of(account_id: int) -> Select:
+    """The account's snapshots, each with adjust_event_id and adjust_reversed.
+
+    adjust_event_id is the adjust for the snapshot that is in force, else the latest one for it
+    (undone), else null. adjust_reversed is true when the snapshot has had an adjust and none is
+    in force, i.e. the ledger and the snapshot disagree again. Correlated subqueries, not joins,
+    so each snapshot stays one row and keyset paging stays correct.
+    """
+    adjust = aliased(LedgerEvent)
+    reversal = aliased(LedgerEvent)
+    in_force = (
+        select(adjust.id)
+        .where(
+            _adjust_for_snapshot(adjust),
+            ~select(reversal.id).where(reversal.reverses_event_id == adjust.id).exists(),
+        )
+        .order_by(adjust.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    latest = (
+        select(adjust.id)
+        .where(_adjust_for_snapshot(adjust))
+        .order_by(adjust.id.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    return select(
+        *BalanceSnapshot.__table__.columns,
+        func.coalesce(in_force, latest).label("adjust_event_id"),
+        and_(latest.is_not(None), in_force.is_(None)).label("adjust_reversed"),
+    ).where(BalanceSnapshot.account_id == account_id)
 
 
 @router.get("")

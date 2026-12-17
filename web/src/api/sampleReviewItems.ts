@@ -16,10 +16,12 @@ import { daysAgo, sampleEvents } from "./sampleEvents";
 /*
  * Sample GET /api/v1/review-items responses for VITE_USE_SAMPLE=true, in the API's real shape:
  * pending items of every kind (two snapshots, one with no gap; an event; a transfer), plus a
- * resolved and a dismissed one for the status filter. Neither of those wrote events, so the
- * sample ledger stays as it is. The snapshots they were held against agree with the sample
- * ledger at their dates (so it needs no reconciliation adjusts); previews are computed from the
- * sample events, as the API computes them from the ledger.
+ * resolved and a dismissed one for the status filter. Neither of those wrote events. One more
+ * pending event item was resolved as missing and then undone, so it is pending again with that
+ * resolution in previous_resolutions; its earn and the earn's reversal are in the sample ledger
+ * and cancel out. The snapshots items were held against agree with the sample ledger at their
+ * dates (so it needs no reconciliation adjusts); previews are computed from the sample events,
+ * as the API computes them from the ledger.
  */
 
 interface SampleSnapshot {
@@ -99,14 +101,19 @@ function backdatedPreview(legs: readonly [number, number][], occurredAt: string)
 const PENDING = {
   status: "pending",
   resolution: null,
+  previous_resolutions: [] as ReviewResolution[],
 } as const;
 
 /** The fields of an item resolved without writing events (history or dismiss). */
 function closed(
+  resolutionId: number,
   action: "history" | "dismiss",
   snapshotId: number | null
-): Pick<ReviewItemRead, "status" | "allowed_actions" | "resolution"> & { preview: null } {
+): Pick<ReviewItemRead, "status" | "allowed_actions" | "resolution" | "previous_resolutions"> & {
+  preview: null;
+} {
   const resolution: ReviewResolution = {
+    id: resolutionId,
     action,
     resolved_at: daysAgo(3),
     snapshot_id: snapshotId,
@@ -118,6 +125,21 @@ function closed(
     allowed_actions: [],
     preview: null,
     resolution,
+    previous_resolutions: [],
+  };
+}
+
+/** A resolution whose events have all been undone, with those events from the sample ledger. */
+function undone(resolutionId: number, accountId: number, action: "missing", resolvedAt: string): ReviewResolution {
+  return {
+    id: resolutionId,
+    action,
+    resolved_at: resolvedAt,
+    snapshot_id: null,
+    events: sampleEvents(accountId)
+      .filter((e) => e.review_resolution_id === resolutionId)
+      .sort((a, b) => a.id - b.id),
+    events_reversed: true,
   };
 }
 
@@ -127,7 +149,27 @@ function sampleItems(): ReviewItemRead[] {
   const unitedCheck = daysAgo(30);
   const unitedBonus = daysAgo(45);
   const hyattTransfer = daysAgo(25);
+  const marriottStay = daysAgo(50);
   return [
+    {
+      ...PENDING,
+      id: 7,
+      kind: "event",
+      // Held, resolved as missing, then undone (the reversal in the sample ledger, at 16:00).
+      created_at: daysAgo(1, 14),
+      accounts: [account(2)],
+      conflicts: [conflict(2)],
+      allowed_actions: [...REVIEW_ACTIONS_BY_KIND.event],
+      request: {
+        kind: "earn",
+        points: 2000,
+        occurred_at: marriottStay,
+        source: "manual",
+        note: "Stay bonus",
+      },
+      preview: backdatedPreview([[2, 2000]], marriottStay),
+      previous_resolutions: [undone(10, 2, "missing", daysAgo(1, 15))],
+    },
     {
       ...PENDING,
       id: 6,
@@ -200,7 +242,7 @@ function sampleItems(): ReviewItemRead[] {
       preview: snapshotPreview(3, 42650, unitedCheck),
     },
     {
-      ...closed("dismiss", null),
+      ...closed(9, "dismiss", null),
       id: 2,
       kind: "event",
       created_at: daysAgo(4),
@@ -215,7 +257,7 @@ function sampleItems(): ReviewItemRead[] {
       },
     },
     {
-      ...closed("history", 106),
+      ...closed(8, "history", 106),
       id: 1,
       kind: "snapshot",
       created_at: daysAgo(5),

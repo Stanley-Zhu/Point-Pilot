@@ -279,6 +279,8 @@ function AddEventForm({ accountId, currencyName }: { accountId: number; currency
 interface UndoFeedback {
   text: string;
   error: boolean;
+  /** The undo reversed a review decision, whose item is back in the queue. */
+  reopened?: boolean;
 }
 
 function undoErrorText(error: unknown): string {
@@ -300,7 +302,8 @@ function confirmText(event: LedgerEventRead): string {
   if (event.review_item_id !== null) {
     return (
       "Undo this review decision? Every event it wrote is reversed, on every account it touched, " +
-      "not just this one. The originals stay in the ledger, and the review item stays resolved."
+      "not just this one. The originals stay in the ledger, and the review item goes back to the " +
+      "review queue to be decided again."
     );
   }
   return isTransferLeg(event)
@@ -457,11 +460,16 @@ function EventsSection({ accountId }: { accountId: number }) {
     setFeedback(null);
     setUndoingId(event.id);
     reverse.mutate(event.id, {
-      onSuccess: ({ reversals }) =>
+      onSuccess: ({ reversals }) => {
+        const added = `Undone. ${reversals.length === 1 ? "A reversal was" : `${reversals.length} reversals were`} added.`;
+        // Every event of the decision is now undone, which re-opens its item (the API's rule).
+        const reopened = event.review_item_id !== null;
         setFeedback({
-          text: `Undone. ${reversals.length === 1 ? "A reversal was" : `${reversals.length} reversals were`} added.`,
+          text: reopened ? `${added} The review item is back in the queue to be decided again.` : added,
           error: false,
-        }),
+          reopened,
+        });
+      },
       onError: (error) => setFeedback({ text: undoErrorText(error), error: true }),
       onSettled: () => setUndoingId(null),
     });
@@ -545,6 +553,14 @@ function EventsSection({ accountId }: { accountId: number }) {
           role={feedback.error ? "alert" : "status"}
         >
           {feedback.text}
+          {feedback.reopened && (
+            <>
+              {" "}
+              <Link to="/review" className="point-pilot-link">
+                Decide it again in the review queue
+              </Link>
+            </>
+          )}
         </p>
       )}
       {body}

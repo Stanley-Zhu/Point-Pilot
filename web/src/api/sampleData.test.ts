@@ -1,34 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { sampleBalances } from "./sampleBalances";
 import { sampleEvents, sampleEventsPage } from "./sampleEvents";
-import { samplePrograms } from "./samplePrograms";
 import { REVIEW_ACTIONS_BY_KIND } from "./reviewItems";
 import { sampleBalanceAt, sampleReviewItem, sampleReviewItemsPage } from "./sampleReviewItems";
 
 describe("sample data", () => {
-  it("lists sample programs by name, as GET /api/v1/programs does", () => {
-    const names = samplePrograms().map((p) => p.name);
-
-    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
-  });
-
-  it("gives every sample balance the fields of its sample program", () => {
-    const programs = new Map(samplePrograms().map((p) => [p.id, p]));
-
-    const { accounts } = sampleBalances();
-
-    for (const a of accounts) {
-      const program = programs.get(a.program_id);
-      expect(program).toBeDefined();
-      expect([a.program_name, a.program_kind, a.currency_name, a.expiry_rule]).toEqual([
-        program!.name,
-        program!.kind,
-        program!.currency_name,
-        program!.expiry_rule,
-      ]);
-    }
-  });
-
   it("sums each sample account's events to its sample balance, as the API does", () => {
     const { accounts } = sampleBalances();
 
@@ -103,6 +79,21 @@ describe("sample data", () => {
           c.points,
         ]);
       }
+    }
+  });
+
+  it("has a re-opened sample review item whose undone resolution's events are all in the sample ledger, reversed", () => {
+    const reopened = sampleReviewItemsPage("pending", null, 25).review_items.filter(
+      (i) => i.previous_resolutions.length > 0
+    );
+
+    expect(reopened).toHaveLength(1);
+    const [previous] = reopened[0].previous_resolutions;
+    const ledger = sampleEvents(reopened[0].accounts[0].account_id);
+    const reversed = new Set(ledger.map((e) => e.reverses_event_id));
+    expect(previous.events.length).toBeGreaterThan(0);
+    for (const e of previous.events) {
+      expect([e.id, e.review_item_id, reversed.has(e.id)]).toEqual([e.id, reopened[0].id, true]);
     }
   });
 

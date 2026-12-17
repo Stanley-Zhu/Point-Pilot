@@ -124,3 +124,9 @@ Format: `YYYY-MM-DD: decision. Why.` (Older entries use `YYYY-MM`.)
   only public write API (the `record_*` functions private) in a follow-up PR, before Phase 1b.
   Why: a CSV importer or email worker calling `record_event` directly would double-count behind
   a snapshot.
+- 2026-12-17: Once every event of a review item's current resolution is undone, the item goes
+  back to Pending and can be decided again; earlier resolutions stay as history. Resolutions
+  that wrote no events (`dismiss`, `history`, a zero-gap `adjust`) stay final, and a snapshot
+  item reuses its stored snapshot and can no longer be dismissed. The database keeps one current
+  resolution per item through a supersedes chain (changeset 010). Why: a wrong choice can be
+  fixed without retyping the request, which is the error-prone step the queue exists to avoid.

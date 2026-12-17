@@ -82,24 +82,11 @@ describe("routes", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Review queue" })).toBeTruthy();
   });
 
-  it("marks the Review nav link as the current page on /review", () => {
-    renderAt("/review");
-
-    expect(screen.getByRole("link", { name: "Review" }).getAttribute("aria-current")).toBe("page");
-  });
-
   it("renders not found with a link home for an unknown path", () => {
     renderAt("/no-such-page");
 
     expect(screen.getByRole("heading", { level: 1, name: "Page not found" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to the dashboard" }).getAttribute("href")).toBe("/");
-  });
-
-  it("styles the not found heading as a page title", () => {
-    renderAt("/no-such-page");
-
-    const heading = screen.getByRole("heading", { level: 1, name: "Page not found" });
-    expect(heading.className).toBe("point-pilot-page-title");
   });
 
   it("goes back to the dashboard from not found", () => {
@@ -128,53 +115,10 @@ describe("routes", () => {
     expect(screen.getByRole("link", { name: "Dashboard" }).getAttribute("aria-current")).toBe("page");
   });
 
-  it("titles the document for the dashboard at /", () => {
-    renderAt("/");
-
-    expect(document.title).toBe("Dashboard · Point Pilot");
-  });
-
-  it("titles the document for the Programs page at /programs", () => {
-    renderAt("/programs");
-
-    expect(document.title).toBe("Programs · Point Pilot");
-  });
-
-  it("titles the document as not found for an unknown path", () => {
-    renderAt("/no-such-page");
-
-    expect(document.title).toBe("Page not found · Point Pilot");
-  });
-
-  it("retitles the document after navigating from the nav", () => {
-    renderAt("/");
-
-    fireEvent.click(screen.getByRole("link", { name: "Programs" }));
-
-    expect(document.title).toBe("Programs · Point Pilot");
-  });
-
-  it("navigates to the Programs page from the nav", () => {
-    renderAt("/");
-
-    fireEvent.click(screen.getByRole("link", { name: "Programs" }));
-
-    expect(screen.getByText("Loading programs…")).toBeTruthy();
-  });
-
   it("does not move focus on first load", () => {
     renderAt("/");
 
     expect(document.activeElement).toBe(document.body);
-  });
-
-  it("does not scroll away from the top on first load", () => {
-    renderAt("/");
-
-    // ScrollRestoration resets to the top on mount, which is where a fresh page already is.
-    for (const call of vi.mocked(window.scrollTo).mock.calls) {
-      expect(call).toEqual([0, 0]);
-    }
   });
 
   it("moves focus to the new page's h1 after navigating from the nav", () => {

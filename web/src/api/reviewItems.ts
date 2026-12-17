@@ -11,7 +11,11 @@ import type { SnapshotSource } from "./snapshots";
  * account's latest balance snapshot: an older snapshot, or an event or transfer at or before the
  * latest snapshot. POST /accounts/{id}/snapshots, POST /accounts/{id}/events and POST /transfers
  * answer 202 with the item instead of 201 (see WriteOutcome). Nothing is written until the item
- * is resolved with one of its allowed_actions. */
+ * is resolved with one of its allowed_actions.
+ *
+ * Undoing every event a resolution wrote puts its item back to pending, to be decided again
+ * without retyping the request; the undone resolution moves to previous_resolutions. A
+ * resolution that wrote no events (dismiss, history, an adjust with no gap) is final. */
 
 // Mirrors ReviewItemKind in api/app/review_queue.py (ck_review_items_kind).
 export type ReviewItemKind = "snapshot" | "event" | "transfer";
@@ -19,7 +23,8 @@ export type ReviewItemKind = "snapshot" | "event" | "transfer";
 // Mirrors ReviewAction in api/app/review_queue.py (ck_review_resolutions_action).
 export type ReviewAction = "adjust" | "history" | "missing" | "already_counted" | "dismiss";
 
-// Mirrors ReviewStatus in api/app/review_queue.py; derived from the resolution, not stored.
+// Mirrors ReviewStatus in api/app/review_queue.py; derived from the current resolution (none, or
+// all its events undone, is pending), not stored.
 export type ReviewStatus = "pending" | "resolved" | "dismissed";
 
 // Mirrors ReviewStatusFilter in api/app/schemas/review_item.py: GET /review-items?status=.
@@ -27,7 +32,8 @@ export type ReviewStatusFilter = ReviewStatus | "all";
 
 /**
  * Mirrors ACTIONS_BY_KIND in api/app/review_queue.py. A pending item's allowed_actions says the
- * same; this is for labels and help text that don't have an item at hand.
+ * same, except that a snapshot item whose snapshot an earlier, undone resolution stored no longer
+ * offers `dismiss`; this is for labels and help text that don't have an item at hand.
  * - snapshot `adjust`: store it and correct history between it and the next snapshot (+gap at
  *   its date, −gap at the next snapshot's); the current balance doesn't change.
  * - snapshot `history`: store it as a record only; nothing in the ledger changes.
@@ -91,14 +97,17 @@ export interface ReviewConflict {
 }
 
 export interface ReviewResolution {
+  id: number;
   action: ReviewAction;
   resolved_at: string;
-  /** The snapshot an adjust or history resolution stored; null for the other actions. */
+  /** For adjust and history, the item's stored snapshot: the one this resolution stored, or the
+   * one an earlier resolution stored and this re-decision reused. Null for the other actions. */
   snapshot_id: number | null;
   /** Every event the resolution wrote, oldest first; one operation, so undoing any undoes all.
    * Empty for dismiss, history, or an adjust with no gap. */
   events: LedgerEventRead[];
-  /** True once those events have been undone; the item stays resolved. */
+  /** True once every one of those events has been undone, which puts the item back to pending;
+   * always true in previous_resolutions, never with no events. */
   events_reversed: boolean;
 }
 
@@ -139,8 +148,10 @@ interface ReviewItemBase {
   conflicts: ReviewConflict[];
   /** What POST .../resolution accepts now; empty once resolved or dismissed. */
   allowed_actions: ReviewAction[];
-  /** Null while pending. */
+  /** The resolution in force; null while pending, including once the last one was undone. */
   resolution: ReviewResolution | null;
+  /** Undone resolutions, oldest first; each put the item back to pending. Empty if none. */
+  previous_resolutions: ReviewResolution[];
 }
 
 export interface SnapshotReviewItem extends ReviewItemBase {
@@ -247,8 +258,9 @@ export function useReviewItem(itemId: number, enabled = true) {
 }
 
 /**
- * Resolve a pending item; returns the item, now resolved or dismissed, with the events written.
- * The API answers 409 if it was already resolved, and 422 if the action doesn't fit the kind or
+ * Resolve a pending item (never resolved, or its last resolution fully undone); returns the item,
+ * now resolved or dismissed, with the events written. The API answers 409 if it is resolved and
+ * not undone (naming the events to undo first), and 422 if the action doesn't fit the item or
  * the request now breaks a rule (the item stays pending). Writes need the API, as for events.
  */
 export async function resolveReviewItem(itemId: number, action: ReviewAction): Promise<ReviewItemRead> {
