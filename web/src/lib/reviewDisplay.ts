@@ -170,13 +170,26 @@ function balanceChanges(item: ReviewItemRead, changes: [number, number][]): stri
     .join(" and ");
 }
 
+/**
+ * Whether an earlier, undone decision already stored this snapshot item's snapshot. Deciding it
+ * again reuses that snapshot (snapshots are never deleted), so only adjust or history is left.
+ */
+export function isSnapshotStored(item: ReviewItemRead): boolean {
+  return item.kind === "snapshot" && item.previous_resolutions.some((r) => r.snapshot_id !== null);
+}
+
 /** The one-line consequence shown under an action's button. */
 export function actionConsequence(item: ReviewItemRead, action: ReviewAction): string {
+  const stored = isSnapshotStored(item);
   switch (action) {
     case "adjust": {
       if (item.kind === "snapshot" && item.preview) {
         const p = item.preview;
-        if (p.gap === 0) return "The snapshot is saved; the ledger already agrees, so no balance changes.";
+        if (p.gap === 0) {
+          return stored
+            ? "The ledger already agrees with the saved snapshot, so nothing is written."
+            : "The snapshot is saved; the ledger already agrees, so no balance changes.";
+        }
         if (p.next_balance_as_of) {
           return (
             `Balance history from ${formatOccurredAt(item.request.balance_as_of)} to ` +
@@ -188,7 +201,9 @@ export function actionConsequence(item: ReviewItemRead, action: ReviewAction): s
       return "Balance history between this snapshot and the next is corrected; the current balance is unchanged.";
     }
     case "history":
-      return "Saved as a record only; no balance changes.";
+      return stored
+        ? "The saved snapshot stays as a record only; no balance changes."
+        : "Saved as a record only; no balance changes.";
     case "missing":
       return item.kind === "event"
         ? `The balance changes by ${signedAmount(item, soleAccountId(item), item.request.points)}.`
@@ -213,6 +228,11 @@ export function actionConsequence(item: ReviewItemRead, action: ReviewAction): s
 /** A ledger event a resolution wrote, such as "Adjust of +1,400 points on Marriott Bonvoy, dated …". */
 export function describeWrittenEvent(item: ReviewItemRead, e: LedgerEventRead): string {
   return `${EVENT_KIND_LABEL[e.kind]} of ${signedAmount(item, e.account_id, e.points)} on ${reviewAccountName(item, e.account_id)}, dated ${formatOccurredAt(e.occurred_at)}`;
+}
+
+/** "1 ledger event", "2 ledger events". */
+export function ledgerEventCount(n: number): string {
+  return n === 1 ? "1 ledger event" : `${formatPoints(n)} ledger events`;
 }
 
 /** The notice the ledger shows when a new event was held instead of added. */

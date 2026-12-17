@@ -217,30 +217,102 @@ def test_resolution_action_must_be_known(db: Session, account: Account) -> None:
     assert_rejected(db, resolution, "ck_review_resolutions_action")
 
 
-def test_a_review_item_can_be_resolved_only_once(db: Session, account: Account) -> None:
-    item = make_review_item(db, account)
-    db.add(ReviewResolution(review_item_id=item.id, action="missing"))
+def make_resolution(
+    db: Session,
+    item: ReviewItem,
+    supersedes: ReviewResolution | None = None,
+    action: str = "missing",
+    **fields: object,
+) -> ReviewResolution:
+    resolution = ReviewResolution(
+        review_item_id=item.id,
+        action=action,
+        supersedes_resolution_id=supersedes.id if supersedes is not None else None,
+        **fields,
+    )
+    db.add(resolution)
     db.flush()
-    # A new session's view: the first resolution isn't in this identity map.
-    db.expunge_all()
+    return resolution
+
+
+def test_a_review_item_can_have_only_one_first_resolution(db: Session, account: Account) -> None:
+    item = make_review_item(db, account)
+    make_resolution(db, item)
 
     second = ReviewResolution(review_item_id=item.id, action="dismiss")
-    assert_rejected(db, second, "pk_review_resolutions")
+    assert_rejected(db, second, "uq_review_resolutions_review_item_id_first")
 
 
-def test_an_event_can_link_only_to_a_resolved_review_item(db: Session, account: Account) -> None:
+def test_a_resolution_can_supersede_the_items_earlier_one(db: Session, account: Account) -> None:
+    item = make_review_item(db, account)
+    first = make_resolution(db, item)
+
+    second = make_resolution(db, item, supersedes=first, action="already_counted")
+
+    assert second.supersedes_resolution_id == first.id
+
+
+def test_a_resolution_can_be_superseded_only_once(db: Session, account: Account) -> None:
+    item = make_review_item(db, account)
+    first = make_resolution(db, item)
+    make_resolution(db, item, supersedes=first)
+
+    racing = ReviewResolution(
+        review_item_id=item.id, action="dismiss", supersedes_resolution_id=first.id
+    )
+    assert_rejected(db, racing, "uq_review_resolutions_supersedes_resolution_id")
+
+
+def test_a_resolution_cannot_supersede_another_items(db: Session, account: Account) -> None:
+    other_item = make_review_item(db, account)
+    other = make_resolution(db, other_item)
+    item = make_review_item(db, account)
+    make_resolution(db, item)
+
+    crossed = ReviewResolution(
+        review_item_id=item.id, action="dismiss", supersedes_resolution_id=other.id
+    )
+    assert_rejected(db, crossed, "fk_review_resolutions_supersedes_resolution_id")
+
+
+def test_an_event_can_link_only_to_an_existing_resolution(db: Session, account: Account) -> None:
     item = make_review_item(db, account)
 
-    event = make_event(account, review_item_id=item.id)
-    assert_rejected(db, event, "fk_ledger_events_review_item_id_review_resolutions")
+    event = make_event(account, review_item_id=item.id, review_resolution_id=999_999)
+    assert_rejected(db, event, "fk_ledger_events_review_resolution_id_review_resolutions")
 
 
-def test_events_can_link_to_a_resolved_review_item(db: Session, account: Account) -> None:
+def test_an_event_cannot_name_another_items_resolution(db: Session, account: Account) -> None:
+    other = make_resolution(db, make_review_item(db, account))
     item = make_review_item(db, account)
-    db.add(ReviewResolution(review_item_id=item.id, action="missing"))
-    db.flush()
 
-    db.add_all([make_event(account, review_item_id=item.id) for _ in range(2)])
+    event = make_event(account, review_item_id=item.id, review_resolution_id=other.id)
+    assert_rejected(db, event, "fk_ledger_events_review_resolution_id_review_resolutions")
+
+
+@pytest.mark.parametrize("missing", ["review_item_id", "review_resolution_id"])
+def test_an_event_names_its_review_item_and_resolution_together(
+    db: Session, account: Account, missing: str
+) -> None:
+    item = make_review_item(db, account)
+    resolution = make_resolution(db, item)
+    links = {"review_item_id": item.id, "review_resolution_id": resolution.id}
+    del links[missing]
+
+    event = make_event(account, **links)
+    assert_rejected(db, event, "fk_ledger_events_review_resolution_id_review_resolutions")
+
+
+def test_events_can_link_to_a_resolution(db: Session, account: Account) -> None:
+    item = make_review_item(db, account)
+    resolution = make_resolution(db, item)
+
+    db.add_all(
+        [
+            make_event(account, review_item_id=item.id, review_resolution_id=resolution.id)
+            for _ in range(2)
+        ]
+    )
     db.flush()
 
 
@@ -252,8 +324,7 @@ def test_a_snapshot_is_stored_by_only_one_resolution(db: Session, account: Accou
     second = make_review_item(db, account, "snapshot")
     db.add(snapshot)
     db.flush()
-    db.add(ReviewResolution(review_item_id=first.id, action="history", snapshot_id=snapshot.id))
-    db.flush()
+    make_resolution(db, first, action="history", snapshot_id=snapshot.id)
 
     duplicate = ReviewResolution(review_item_id=second.id, action="history", snapshot_id=snapshot.id)
     assert_rejected(db, duplicate, "uq_review_resolutions_snapshot_id")

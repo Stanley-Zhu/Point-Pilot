@@ -16,8 +16,12 @@ interface SampleEvent {
   days_ago: number;
   note?: string;
   transfer_group_id?: string;
+  /** Hour of the day (local), when the order within a day matters; noon otherwise. */
+  hour?: number;
   /** Index into SAMPLE_EVENTS of the event this one reverses. */
   reverses?: number;
+  /** The review item and resolution that wrote it (see sampleReviewItems). */
+  review?: { item: number; resolution: number };
 }
 
 const TRANSFER_GROUP = "6f1c2a4e-8b3d-4c5a-9e7f-1a2b3c4d5e6f";
@@ -25,7 +29,8 @@ const TRANSFER_GROUP = "6f1c2a4e-8b3d-4c5a-9e7f-1a2b3c4d5e6f";
 /*
  * Each account's events sum to its points in sampleBalances (the sample data test checks it).
  * Chase has more than a page of them, so "Load more" shows, plus an undone earn and one leg of a
- * transfer to Hyatt.
+ * transfer to Hyatt. Marriott has an earn a review item's resolution wrote, since undone, which
+ * put that item back to pending (sampleReviewItems' item 7).
  */
 const SAMPLE_EVENTS: readonly SampleEvent[] = [
   // Chase Ultimate Rewards: 28 × 3,000 − 20,000 + 20,200 = 84,200.
@@ -54,10 +59,13 @@ const SAMPLE_EVENTS: readonly SampleEvent[] = [
   // Delta SkyMiles (closed): 9,800.
   { account_id: 5, kind: "earn", points: 12000, days_ago: 700, note: "Flights" },
   { account_id: 5, kind: "expire", points: -2200, days_ago: 400 },
+  // Last, so the indexes above stay put. Review item 7 resolved as missing, then undone.
+  { account_id: 2, kind: "earn", points: 2000, days_ago: 50, note: "Stay bonus", review: { item: 7, resolution: 10 } },
+  { account_id: 2, kind: "reversal", points: -2000, days_ago: 1, hour: 16, reverses: 42 },
 ];
 
 function toRead(e: SampleEvent, index: number): LedgerEventRead {
-  const occurred_at = daysAgo(e.days_ago);
+  const occurred_at = daysAgo(e.days_ago, e.hour);
   return {
     id: index + 1,
     account_id: e.account_id,
@@ -71,7 +79,8 @@ function toRead(e: SampleEvent, index: number): LedgerEventRead {
     transfer_group_id: e.transfer_group_id ?? null,
     reverses_event_id: e.reverses === undefined ? null : e.reverses + 1,
     snapshot_id: null,
-    review_item_id: null,
+    review_item_id: e.review?.item ?? null,
+    review_resolution_id: e.review?.resolution ?? null,
   };
 }
 

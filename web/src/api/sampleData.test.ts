@@ -82,6 +82,21 @@ describe("sample data", () => {
     }
   });
 
+  it("has a re-opened sample review item whose undone resolution's events are all in the sample ledger, reversed", () => {
+    const reopened = sampleReviewItemsPage("pending", null, 25).review_items.filter(
+      (i) => i.previous_resolutions.length > 0
+    );
+
+    expect(reopened).toHaveLength(1);
+    const [previous] = reopened[0].previous_resolutions;
+    const ledger = sampleEvents(reopened[0].accounts[0].account_id);
+    const reversed = new Set(ledger.map((e) => e.reverses_event_id));
+    expect(previous.events.length).toBeGreaterThan(0);
+    for (const e of previous.events) {
+      expect([e.id, e.review_item_id, reversed.has(e.id)]).toEqual([e.id, reopened[0].id, true]);
+    }
+  });
+
   it("reports an unknown sample review item as not found", () => {
     expect(() => sampleReviewItem(99)).toThrow(/404/);
   });

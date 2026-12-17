@@ -58,6 +58,7 @@ function createEvent(overrides: Partial<LedgerEventRead> = {}): LedgerEventRead 
     reverses_event_id: null,
     snapshot_id: null,
     review_item_id: null,
+    review_resolution_id: null,
     ...overrides,
   };
 }
@@ -73,6 +74,7 @@ function createHeldItem(overrides: Partial<EventReviewItem> = {}): EventReviewIt
     conflicts: [{ account_id: 1, snapshot_id: 101, points: 84200, balance_as_of: "2026-12-10T17:00:00Z" }],
     allowed_actions: ["missing", "already_counted", "dismiss"],
     resolution: null,
+    previous_resolutions: [],
     request: { kind: "earn", points: 100, occurred_at: "2026-12-01T17:00:00Z", source: "manual", note: null },
     preview: { offsets: [] },
     ...overrides,
@@ -664,8 +666,10 @@ describe("LedgerPage undo", () => {
     expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/Both legs are reversed, on both accounts/);
   });
 
-  it("warns that undoing an event from a review decision reverses everything that decision wrote", async () => {
-    mockApi({ pages: onePage(createEvent({ kind: "adjust", points: -1200, review_item_id: 7 })) });
+  it("warns that undoing an event from a review decision reverses everything it wrote and re-opens the item", async () => {
+    mockApi({
+      pages: onePage(createEvent({ kind: "adjust", points: -1200, review_item_id: 7, review_resolution_id: 10 })),
+    });
     vi.spyOn(window, "confirm").mockReturnValue(false);
     renderAt("/accounts/1");
 
@@ -673,18 +677,73 @@ describe("LedgerPage undo", () => {
 
     expect(vi.mocked(window.confirm).mock.calls[0][0]).toBe(
       "Undo this review decision? Every event it wrote is reversed, on every account it touched, " +
-        "not just this one. The originals stay in the ledger, and the review item stays resolved."
+        "not just this one. The originals stay in the ledger, and the review item goes back to the " +
+        "review queue to be decided again."
     );
   });
 
   it("treats a transfer leg written by a review decision as part of that decision", async () => {
-    mockApi({ pages: onePage(createEvent({ kind: "transfer_out", points: -20000, review_item_id: 7 })) });
+    mockApi({
+      pages: onePage(createEvent({ kind: "transfer_out", points: -20000, review_item_id: 7, review_resolution_id: 10 })),
+    });
     vi.spyOn(window, "confirm").mockReturnValue(false);
     renderAt("/accounts/1");
 
     fireEvent.click(await screen.findByRole("button", { name: /^Undo/ }));
 
     expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/^Undo this review decision\?/);
+  });
+
+  it("says a review item is back in the queue after undoing its decision, with a link to it", async () => {
+    mockApi({
+      pages: onePage(createEvent({ kind: "adjust", points: -1200, review_item_id: 7, review_resolution_id: 10 })),
+      post: json({ reversals: [createEvent({ id: 2, kind: "reversal", points: 1200 })] }, 201),
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderAt("/accounts/1");
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Undo/ }));
+
+    const status = await screen.findByText(/^Undone\. A reversal was added\./);
+    expect(status.textContent).toBe(
+      "Undone. A reversal was added. The review item is back in the queue to be decided again. " +
+        "Decide it again in the review queue"
+    );
+    expect(within(status).getByRole("link").getAttribute("href")).toBe("/review");
+  });
+
+  it("does not mention the review queue after undoing an ordinary event", async () => {
+    mockApi({ post: json({ reversals: [createEvent({ id: 2, kind: "reversal" })] }, 201) });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderAt("/accounts/1");
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Undo/ }));
+
+    const status = await screen.findByText(/^Undone\./);
+    expect(status.textContent).toBe("Undone. A reversal was added.");
+  });
+
+  it("refetches the pending review items after an undo, so a re-opened item and the nav count show", async () => {
+    const fetchMock = mockApi({
+      pages: onePage(createEvent({ kind: "adjust", points: -1200, review_item_id: 7, review_resolution_id: 10 })),
+      post: json({ reversals: [createEvent({ id: 2, kind: "reversal", points: 1200 })] }, 201),
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { client } = renderAt("/accounts/1");
+    const undo = await screen.findByRole("button", { name: /^Undo/ });
+    await vi.waitFor(() =>
+      expect(client.getQueryState(["review-items", "list", "pending"])?.status).toBe("success")
+    );
+    client.setQueryData(["review-items", "list", "resolved"], { pages: [], pageParams: [] });
+    const before = getCallsTo(fetchMock, "/api/v1/review-items?status=pending").length;
+
+    fireEvent.click(undo);
+
+    await screen.findByText(/^Undone\./);
+    await vi.waitFor(() =>
+      expect(getCallsTo(fetchMock, "/api/v1/review-items?status=pending").length).toBeGreaterThan(before)
+    );
+    expect(client.getQueryState(["review-items", "list", "resolved"])?.isInvalidated).toBe(true);
   });
 
   it("refetches the events and balances after an undo", async () => {

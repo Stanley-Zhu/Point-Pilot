@@ -22,3 +22,5 @@ databaseChangeLog:
       file: changes/008-one-adjust-per-snapshot.sql
   - include:
       file: changes/009-review-queue.sql
+  - include:
+      file: changes/010-redecide-review-items.sql

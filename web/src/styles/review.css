@@ -52,8 +52,13 @@
 
 .point-pilot-review-subtitle { font-size: 0.9rem; font-weight: 500; margin: 4px 0 8px; }
 .point-pilot-review-choices,
+.point-pilot-review-previous,
 .point-pilot-review-outcome { border-top: 1px solid var(--line); padding-top: 12px; }
-.point-pilot-review-outcome p { margin: 0 0 6px; }
+.point-pilot-review-outcome p,
+.point-pilot-review-previous p { margin: 0 0 6px; }
+.point-pilot-review-note { color: var(--muted); margin: 0 0 12px; }
+.point-pilot-review-reopened { margin: 0; }
+.point-pilot-review-previous-list { margin: 0; padding: 0; list-style: none; }
 
 .point-pilot-review-actions {
   display: grid;
@@ -81,5 +86,4 @@
   gap: 4px 10px;
 }
 .point-pilot-review-error .point-pilot-link { color: inherit; }
-.point-pilot-review-outcome .point-pilot-warn { color: var(--warn); }
 .point-pilot-badge-first { margin-left: 0; }

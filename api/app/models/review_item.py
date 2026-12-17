@@ -1,14 +1,25 @@
 """The review queue: ledger writes held for a manual decision, and how each was resolved.
 
-Both tables are insert-only, like the ledger. An item's status is derived from whether it has a
-resolution row, so nothing is ever updated, and the resolution's primary key (the item's id)
-makes the database refuse a second resolution of the same item.
+Both tables are insert-only, like the ledger. An item's status is derived from its current
+resolution (none, or the one no later resolution supersedes) and whether that resolution's events
+have all been undone, so nothing is ever updated. Re-deciding an undone item adds a resolution
+that supersedes the current one; the constraints on review_resolutions make the database refuse
+a second current decision.
 """
 
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import CheckConstraint, ForeignKey, Identity, func
+from sqlalchemy import (
+    CheckConstraint,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Identity,
+    Index,
+    UniqueConstraint,
+    func,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -45,15 +56,37 @@ class ReviewResolution(Base):
             "action IN ('adjust', 'history', 'missing', 'already_counted', 'dismiss')",
             name="action",
         ),
+        # The target of the composite foreign keys that tie a resolution id to its item.
+        UniqueConstraint("id", "review_item_id"),
+        # Only resolutions of the same item can be superseded. Named by hand: the convention's
+        # name is past Postgres's 63-character limit.
+        ForeignKeyConstraint(
+            ["supersedes_resolution_id", "review_item_id"],
+            ["review_resolutions.id", "review_resolutions.review_item_id"],
+            name="fk_review_resolutions_supersedes_resolution_id",
+        ),
+        # One first resolution per item. With each resolution superseded at most once (the
+        # UNIQUE on supersedes_resolution_id), an item has at most one current resolution, so
+        # two decisions racing can't both win. A partial unique index, since a UNIQUE constraint
+        # can't have a WHERE; named uq_ for what it enforces.
+        Index(
+            "uq_review_resolutions_review_item_id_first",
+            "review_item_id",
+            unique=True,
+            postgresql_where=text("supersedes_resolution_id IS NULL"),
+        ),
     )
 
-    # The primary key, so an item can be resolved only once.
-    review_item_id: Mapped[int] = mapped_column(
-        ForeignKey("review_items.id"), primary_key=True, autoincrement=False
-    )
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    review_item_id: Mapped[int] = mapped_column(ForeignKey("review_items.id"), index=True)
     action: Mapped[str]
     resolved_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    # The snapshot an adjust or history resolution stored. UNIQUE: one resolution stores it.
+    # The snapshot an adjust or history resolution stored. UNIQUE: one resolution stores it. A
+    # re-decision of a snapshot item reuses the snapshot its first resolution stored and leaves
+    # this null.
     snapshot_id: Mapped[int | None] = mapped_column(
         ForeignKey("balance_snapshots.id"), unique=True
     )
+    # The item's resolution this one replaced, once every event that one wrote was undone; null
+    # for the item's first resolution. UNIQUE: a resolution is superseded at most once.
+    supersedes_resolution_id: Mapped[int | None] = mapped_column(unique=True)

@@ -129,6 +129,7 @@ def test_transfer_returns_both_legs_with_every_column(client: TestClient) -> Non
         "reverses_event_id": None,
         "snapshot_id": None,
         "review_item_id": None,
+        "review_resolution_id": None,
     }
     assert out_leg == {
         "id": out_leg["id"],

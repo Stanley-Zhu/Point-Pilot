@@ -10,7 +10,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.ledger import balance_at
+from app import review_queue
+from app.ledger import balance_at, record_event
 from app.models import Account, BalanceSnapshot, LedgerEvent, ReviewItem, ReviewResolution
 
 HYATT = {"name": "World of Hyatt", "kind": "hotel", "currency_name": "points"}
@@ -724,23 +725,356 @@ def test_undoing_a_transfer_leg_reverses_the_whole_resolution(client: TestClient
     assert (points_of(client, chase), points_of(client, hyatt)) == (8_000, 0)
 
 
-def test_undone_resolution_stays_resolved_and_shows_events_reversed(client: TestClient) -> None:
-    account_id, item = held_counted_event(client)
-    events = resolved(client, item["id"], "missing")["resolution"]["events"]
-    reverse(client, account_id, events[0]["id"])
-
-    after = get_item(client, item["id"])
-
-    assert after["status"] == "resolved"
-    assert after["resolution"]["events_reversed"] is True
-
-
 def test_live_resolution_is_not_events_reversed(client: TestClient) -> None:
     _, item = held_counted_event(client)
 
     result = resolved(client, item["id"], "missing")
 
     assert result["resolution"]["events_reversed"] is False
+
+
+# Re-deciding after an undo
+
+
+def undo(client: TestClient, resolution: dict[str, Any]) -> None:
+    """Undo everything the resolution wrote, through its first event's reversal."""
+    first = resolution["events"][0]
+    response = reverse(client, first["account_id"], first["id"])
+    assert response.status_code == 201, response.text
+
+
+def resolved_then_undone(
+    client: TestClient, item: dict[str, Any], action: str = "missing"
+) -> dict[str, Any]:
+    """Resolve the item, undo what the resolution wrote, and return the resolution."""
+    resolution = resolved(client, item["id"], action)["resolution"]
+    undo(client, resolution)
+    return resolution
+
+
+def with_one_event_still_in_force(
+    client: TestClient, db: Session
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """An event item resolved as already_counted, with only the earn reversed, not its offset.
+    Undo reverses a whole resolution, so the API can't get here; it is written directly."""
+    account_id, item = held_counted_event(client)
+    events = resolved(client, item["id"], "already_counted")["resolution"]["events"]
+    record_event(
+        db,
+        db.get_one(Account, account_id),
+        kind="reversal",
+        points=-events[0]["points"],
+        occurred_at=datetime.fromisoformat(AFTER),
+        source="manual",
+        reverses_event_id=events[0]["id"],
+    )
+    db.commit()
+    return item, events
+
+
+def test_undoing_a_resolutions_events_puts_the_item_back_to_pending(client: TestClient) -> None:
+    _, item = held_counted_event(client)
+    resolved_then_undone(client, item)
+
+    after = get_item(client, item["id"])
+
+    assert (after["status"], after["resolution"]) == ("pending", None)
+    assert after["allowed_actions"] == ["missing", "already_counted", "dismiss"]
+    assert after["preview"] is not None
+
+
+def test_reopened_item_keeps_the_undone_resolution_as_previous(client: TestClient) -> None:
+    _, item = held_counted_event(client)
+    undone = resolved_then_undone(client, item)
+
+    previous = get_item(client, item["id"])["previous_resolutions"]
+
+    assert previous == [{**undone, "events_reversed": True}]
+
+
+def test_undone_missing_redecided_as_already_counted_keeps_balances_right(
+    client: TestClient, db: Session
+) -> None:
+    account_id, item = held_counted_event(client)
+    first = resolved(client, item["id"], "missing")["resolution"]
+    assert points_of(client, account_id) == 7_000
+    undo(client, first)
+    assert points_of(client, account_id) == 6_000
+
+    second = resolved(client, item["id"], "already_counted")
+
+    assert second["status"] == "resolved"
+    assert summary(second["resolution"]["events"]) == [
+        (account_id, "earn", 1_000, BACKDATED_AT),
+        (account_id, "adjust", -1_000, LATEST_AS_OF),
+    ]
+    assert points_of(client, account_id) == 6_000
+    assert balance_on(db, account_id, BETWEEN) == 6_000
+    assert [p["action"] for p in second["previous_resolutions"]] == ["missing"]
+
+
+def test_redecision_events_carry_the_new_resolution(client: TestClient) -> None:
+    _, item = held_counted_event(client)
+    first = resolved_then_undone(client, item)
+
+    second = resolved(client, item["id"], "already_counted")["resolution"]
+
+    assert second["id"] != first["id"]
+    assert {(e["review_item_id"], e["review_resolution_id"]) for e in second["events"]} == {
+        (item["id"], second["id"])
+    }
+
+
+def test_undoing_a_redecision_leaves_the_earlier_reversed_events_alone(
+    client: TestClient,
+) -> None:
+    account_id, item = held_counted_event(client)
+    resolved_then_undone(client, item)
+    second = resolved(client, item["id"], "already_counted")["resolution"]
+
+    response = reverse(client, account_id, second["events"][0]["id"])
+
+    assert response.status_code == 201, response.text
+    reversed_ids = [r["reverses_event_id"] for r in response.json()["reversals"]]
+    assert reversed_ids == [e["id"] for e in second["events"]]
+    assert points_of(client, account_id) == 6_000
+
+
+def test_item_can_be_redecided_after_every_undo(client: TestClient) -> None:
+    _, item = held_counted_event(client)
+    resolved_then_undone(client, item, "missing")
+    resolved_then_undone(client, item, "already_counted")
+
+    result = resolved(client, item["id"], "dismiss")
+
+    assert (result["status"], result["resolution"]["action"]) == ("dismissed", "dismiss")
+    assert [p["action"] for p in result["previous_resolutions"]] == ["missing", "already_counted"]
+
+
+def test_item_with_an_event_not_undone_stays_resolved(client: TestClient, db: Session) -> None:
+    item, _ = with_one_event_still_in_force(client, db)
+
+    after = get_item(client, item["id"])
+
+    assert (after["status"], after["allowed_actions"]) == ("resolved", [])
+    assert after["resolution"]["events_reversed"] is False
+
+
+def test_resolving_with_an_event_not_undone_names_that_event(
+    client: TestClient, db: Session
+) -> None:
+    item, events = with_one_event_still_in_force(client, db)
+    offset = events[1]
+
+    response = resolve(client, item["id"], "missing")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        f"Review item {item['id']} has already been resolved. To decide it again, first undo "
+        f"event {offset['id']} on account {offset['account_id']} "
+        "(undoing one undoes every event of the resolution)."
+    )
+
+
+def test_resolving_an_item_whose_events_are_in_force_names_them_all(client: TestClient) -> None:
+    account_id, item = held_counted_event(client)
+    events = resolved(client, item["id"], "already_counted")["resolution"]["events"]
+
+    response = resolve(client, item["id"], "missing")
+
+    assert response.status_code == 409
+    named = ", ".join(f"event {e['id']} on account {account_id}" for e in events)
+    assert f"first undo {named} (undoing one" in response.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("make_item", "action", "again"),
+    [
+        ("event", "dismiss", "missing"),
+        ("snapshot", "dismiss", "adjust"),
+        ("snapshot", "history", "adjust"),
+        ("snapshot with no gap", "adjust", "history"),
+    ],
+)
+def test_resolution_that_wrote_no_events_is_final(
+    client: TestClient, make_item: str, action: str, again: str
+) -> None:
+    if make_item == "event":
+        _, item = held_counted_event(client)
+    else:
+        _, item = held_older_snapshot(client, 5_000 if make_item.endswith("no gap") else 5_300)
+    result = resolved(client, item["id"], action)
+    assert result["resolution"]["events"] == []
+
+    response = resolve(client, item["id"], again)
+
+    assert response.status_code == 409
+    assert get_item(client, item["id"])["status"] == result["status"]
+
+
+def test_redecided_adjust_reuses_the_stored_snapshot(client: TestClient, db: Session) -> None:
+    _, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+    _, snapshots_before = ledger_count(db)
+
+    second = resolved(client, item["id"], "adjust")["resolution"]
+
+    assert ledger_count(db)[1] == snapshots_before
+    assert second["snapshot_id"] == first["snapshot_id"]
+
+
+def test_redecided_adjust_corrects_history_against_the_stored_snapshot(
+    client: TestClient, db: Session
+) -> None:
+    account_id, item = held_older_snapshot(client)
+    resolved_then_undone(client, item, "adjust")
+
+    second = resolved(client, item["id"], "adjust")["resolution"]
+
+    assert summary(second["events"]) == [
+        (account_id, "adjust", 300, OLDER_AS_OF),
+        (account_id, "adjust", -300, LATEST_AS_OF),
+    ]
+    assert balance_on(db, account_id, BETWEEN) == 5_300
+    assert points_of(client, account_id) == 5_000
+
+
+def test_redecided_history_writes_nothing_new(client: TestClient, db: Session) -> None:
+    account_id, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+    before = ledger_count(db)
+
+    second = resolved(client, item["id"], "history")
+
+    assert (second["status"], second["resolution"]["events"]) == ("resolved", [])
+    assert second["resolution"]["snapshot_id"] == first["snapshot_id"]
+    assert ledger_count(db) == before
+    assert balance_on(db, account_id, BETWEEN) == 5_000
+
+
+def stored_snapshot_read(client: TestClient, account_id: int, snapshot_id: int) -> dict[str, Any]:
+    snapshots = client.get(f"/api/v1/accounts/{account_id}/snapshots").json()["snapshots"]
+    return next(s for s in snapshots if s["id"] == snapshot_id)
+
+
+def test_redecided_adjust_puts_the_stored_snapshots_adjust_back_in_force(
+    client: TestClient,
+) -> None:
+    account_id, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+
+    second = resolved(client, item["id"], "adjust")["resolution"]
+
+    stored = stored_snapshot_read(client, account_id, first["snapshot_id"])
+    assert (stored["adjust_reversed"], stored["adjust_event_id"]) == (
+        False,
+        second["events"][0]["id"],
+    )
+
+
+def test_undoing_a_redecided_adjust_marks_the_stored_snapshots_adjust_reversed_again(
+    client: TestClient,
+) -> None:
+    account_id, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+    second = resolved_then_undone(client, item, "adjust")
+
+    stored = stored_snapshot_read(client, account_id, first["snapshot_id"])
+
+    assert (stored["adjust_reversed"], stored["adjust_event_id"]) == (
+        True,
+        second["events"][0]["id"],
+    )
+
+
+def test_redecided_history_leaves_the_stored_snapshots_adjust_reversed(client: TestClient) -> None:
+    account_id, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+
+    resolved(client, item["id"], "history")
+
+    stored = stored_snapshot_read(client, account_id, first["snapshot_id"])
+    assert (stored["adjust_reversed"], stored["adjust_event_id"]) == (
+        True,
+        first["events"][0]["id"],
+    )
+
+
+def test_redecided_adjust_leaves_the_later_snapshot_unflagged(client: TestClient) -> None:
+    account_id, item = held_older_snapshot(client)
+    latest = client.get(f"/api/v1/accounts/{account_id}/snapshots").json()["snapshots"][0]
+    resolved_then_undone(client, item, "adjust")
+
+    resolved(client, item["id"], "adjust")
+
+    after = stored_snapshot_read(client, account_id, latest["id"])
+    assert (after["adjust_event_id"], after["adjust_reversed"]) == (None, False)
+
+
+def test_undone_missing_transfer_redecided_as_already_counted_keeps_balances_right(
+    client: TestClient, db: Session
+) -> None:
+    chase, hyatt, item = held_transfer_behind_the_source(client)
+    first = resolved(client, item["id"], "missing")["resolution"]
+    assert (points_of(client, chase), points_of(client, hyatt)) == (6_000, 2_000)
+    undo(client, first)
+    assert (points_of(client, chase), points_of(client, hyatt)) == (8_000, 0)
+
+    resolved(client, item["id"], "already_counted")
+
+    assert (points_of(client, chase), points_of(client, hyatt)) == (8_000, 2_000)
+    assert (balance_on(db, chase, BETWEEN), balance_on(db, hyatt, BETWEEN)) == (8_000, 2_000)
+
+
+def test_reopened_snapshot_item_no_longer_offers_dismiss(client: TestClient) -> None:
+    _, item = held_older_snapshot(client)
+    resolved_then_undone(client, item, "adjust")
+
+    after = get_item(client, item["id"])
+
+    assert after["allowed_actions"] == ["adjust", "history"]
+
+
+def test_reopened_snapshot_item_previews_against_the_stored_snapshot(client: TestClient) -> None:
+    _, item = held_older_snapshot(client)
+    resolved_then_undone(client, item, "adjust")
+
+    after = get_item(client, item["id"])
+
+    assert (after["preview"]["ledger_points"], after["preview"]["gap"]) == (5_000, 300)
+
+
+def test_dismissing_a_snapshot_item_after_its_snapshot_was_stored_is_unprocessable(
+    client: TestClient,
+) -> None:
+    _, item = held_older_snapshot(client)
+    first = resolved_then_undone(client, item, "adjust")
+
+    response = resolve(client, item["id"], "dismiss")
+
+    assert response.status_code == 422
+    assert f"stored snapshot {first['snapshot_id']}" in response.json()["detail"]
+    assert get_item(client, item["id"])["status"] == "pending"
+
+
+def test_second_redecision_racing_the_first_is_a_conflict_by_the_database(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, db: Session
+) -> None:
+    account_id, item = held_counted_event(client)
+    first = resolved_then_undone(client, item)
+    resolved(client, item["id"], "already_counted")
+    events_before = ledger_count(db)
+    # As if this request had read the item's resolutions before the re-decision committed: it
+    # supersedes the same undone resolution again, which the database must refuse.
+    stale = db.get_one(ReviewResolution, first["id"])
+    monkeypatch.setattr(review_queue, "current_resolution", lambda db, item: stale)
+
+    response = resolve(client, item["id"], "missing")
+
+    assert response.status_code == 409
+    assert response.json()["detail"] == f"Review item {item['id']} has already been resolved."
+    assert ledger_count(db) == events_before
+    assert points_of(client, account_id) == 6_000
 
 
 # Errors
@@ -756,24 +1090,16 @@ def test_resolving_twice_is_a_conflict(client: TestClient) -> None:
     assert response.json()["detail"] == f"Review item {item['id']} has already been dismissed."
 
 
-def test_second_resolution_racing_the_first_is_a_conflict_by_the_primary_key(
+def test_second_resolution_racing_the_first_is_a_conflict_by_the_database(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, db: Session
 ) -> None:
     account_id, item = held_counted_event(client)
-    # Dismissed, so the check in resolve would say "dismissed"; the primary key says "resolved".
+    # Dismissed, so the check in resolve would say "dismissed"; the database says "resolved".
     resolved(client, item["id"], "dismiss")
     events_before = ledger_count(db)
-    # As if this request had checked before the first one committed: the database must refuse.
-    real_get = Session.get
-
-    def get_without_resolution(self: Session, entity: Any, ident: Any, **kwargs: Any) -> Any:
-        if entity is ReviewResolution:
-            return None
-        return real_get(self, entity, ident, **kwargs)
-
-    monkeypatch.setattr(Session, "get", get_without_resolution)
-    # A real second request has its own session, which doesn't hold the first resolution.
-    db.expunge_all()
+    # As if this request had read the item's resolutions before the first one committed: it
+    # inserts another first resolution, which the database must refuse.
+    monkeypatch.setattr(review_queue, "current_resolution", lambda db, item: None)
 
     response = resolve(client, item["id"], "missing")
 
@@ -945,3 +1271,38 @@ def test_preview_is_computed_when_read(client: TestClient) -> None:
     preview = get_item(client, item["id"])["preview"]
 
     assert (preview["ledger_points"], preview["gap"]) == (5_200, 100)
+
+
+def test_list_shows_a_reopened_item_under_pending_with_its_previous_resolution(
+    client: TestClient,
+) -> None:
+    _, item = held_counted_event(client)
+    resolved_then_undone(client, item)
+
+    pending = list_page(client, status="pending")["review_items"]
+
+    assert [i["id"] for i in pending] == [item["id"]]
+    assert [p["action"] for p in pending[0]["previous_resolutions"]] == ["missing"]
+    assert list_page(client, status="resolved")["review_items"] == []
+
+
+def test_list_shows_a_redecided_item_under_its_new_status(client: TestClient) -> None:
+    _, item = held_counted_event(client)
+    resolved_then_undone(client, item)
+    resolved(client, item["id"], "dismiss")
+
+    dismissed = list_page(client, status="dismissed")["review_items"]
+
+    assert [i["id"] for i in dismissed] == [item["id"]]
+    assert list_page(client, status="pending")["review_items"] == []
+
+
+def test_list_keeps_an_item_with_an_event_not_undone_under_resolved(
+    client: TestClient, db: Session
+) -> None:
+    item, _ = with_one_event_still_in_force(client, db)
+
+    listed = list_page(client, status="resolved")["review_items"]
+
+    assert [i["id"] for i in listed] == [item["id"]]
+    assert list_page(client, status="pending")["review_items"] == []

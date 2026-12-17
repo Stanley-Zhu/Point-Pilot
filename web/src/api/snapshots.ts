@@ -18,11 +18,13 @@ export interface BalanceSnapshotRead {
   balance_as_of: string;
   source: SnapshotSource;
   external_ref: string | null;
-  /** The reconciliation adjust this snapshot wrote, or null if the ledger already agreed. Stays
-   * set if the adjust is later undone; the reversal is in the account's events. */
+  /** The reconciliation adjust for this snapshot that is in force: its own, or the +gap adjust of
+   * a re-decided review item that stored it. Once all are undone, the latest of them (the
+   * reversal is in the account's events). Null if the ledger already agreed. */
   adjust_event_id: number | null;
-  /** True once the adjust has been undone (the snapshot itself stays); false when there is no
-   * adjust or it is still in force. */
+  /** True when the snapshot has had an adjust and none is in force (its own, or a re-decided
+   * review item's), so the ledger and the snapshot disagree again; the snapshot itself stays.
+   * False when there is no adjust or one is in force. */
   adjust_reversed: boolean;
 }
 

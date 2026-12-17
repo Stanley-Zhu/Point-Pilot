@@ -18,6 +18,8 @@ import {
   describeWrittenEvent,
   heldDescription,
   heldReason,
+  isSnapshotStored,
+  ledgerEventCount,
   previewDescription,
   reviewItemTitle,
 } from "../lib/reviewDisplay";
@@ -63,10 +65,9 @@ interface CardError {
 
 function resolveError(error: unknown): CardError {
   if (isStatus(error, 409)) {
-    return {
-      text: "This item was already resolved or discarded, perhaps in another tab. Refresh to see what was decided.",
-      stale: true,
-    };
+    // The API names the events to undo before the item can be decided again, if it has any.
+    const why = apiMessages(error, "This item was already resolved or discarded, perhaps in another tab.").join(" ");
+    return { text: `${why} Refresh to see what was decided.`, stale: true };
   }
   if (isStatus(error, 404)) return { text: "This item no longer exists.", stale: true };
   if (isStatus(error, 422)) {
@@ -134,6 +135,12 @@ function Choices({
       <h3 id={headingId} className="point-pilot-review-subtitle">
         {USE_SAMPLE ? "The choices" : "What is it?"}
       </h3>
+      {isSnapshotStored(item) && (
+        <p className="point-pilot-review-note">
+          The snapshot is already saved from the earlier decision, so it can't be discarded. What's
+          left is whether to correct balance history with it or keep it as a record.
+        </p>
+      )}
       <ul className="point-pilot-review-actions">
         {item.allowed_actions.map((action) => {
           const consequenceId = `${baseId}-${action}`;
@@ -168,24 +175,63 @@ function Choices({
   );
 }
 
+/** Decisions that were undone, oldest first, so a re-opened item shows what was chosen before. */
+function PreviousDecisions({ item }: { item: ReviewItemRead }) {
+  const headingId = useId();
+  if (item.previous_resolutions.length === 0) return null;
+
+  return (
+    <section aria-labelledby={headingId} className="point-pilot-review-previous">
+      <h3 id={headingId} className="point-pilot-review-subtitle">
+        Previous decisions
+      </h3>
+      <ul className="point-pilot-review-previous-list">
+        {item.previous_resolutions.map((r) => (
+          <li key={r.id}>
+            <p>
+              <span className="point-pilot-badge point-pilot-badge-first">Undone</span>{" "}
+              {REVIEW_ACTION_RESULT[r.action]} on{" "}
+              <time dateTime={r.resolved_at}>{formatOccurredAt(r.resolved_at)}</time>. It wrote{" "}
+              {ledgerEventCount(r.events.length)}, since undone:
+            </p>
+            <ul className="point-pilot-review-events">
+              {r.events.map((e) => (
+                <li key={e.id}>
+                  <Link to={`/accounts/${e.account_id}`} className="point-pilot-link">
+                    {describeWrittenEvent(item, e)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function Outcome({ item }: { item: ReviewItemRead }) {
   const headingId = useId();
   const resolution = item.resolution;
   if (!resolution) return null;
   const { action, events } = resolution;
+  // A re-decided snapshot item reuses the snapshot its first decision stored.
+  const snapshotSaved = isSnapshotStored(item)
+    ? "The snapshot saved by the earlier decision was kept."
+    : "The snapshot was saved.";
 
   let written: ReactNode;
   if (action === "dismiss") {
     written = <p>Nothing was saved.</p>;
   } else if (events.length === 0) {
     written = (
-      <p>{resolution.snapshot_id !== null ? "The snapshot was saved; no ledger events were written." : "No ledger events were written."}</p>
+      <p>{resolution.snapshot_id !== null ? `${snapshotSaved} No ledger events were written.` : "No ledger events were written."}</p>
     );
   } else {
     written = (
       <>
         <p>
-          {resolution.snapshot_id !== null && "The snapshot was saved. "}
+          {resolution.snapshot_id !== null && `${snapshotSaved} `}
           Ledger events written:
         </p>
         <ul className="point-pilot-review-events">
@@ -211,12 +257,6 @@ function Outcome({ item }: { item: ReviewItemRead }) {
         <time dateTime={resolution.resolved_at}>{formatOccurredAt(resolution.resolved_at)}</time>.
       </p>
       {written}
-      {resolution.events_reversed && (
-        <p className="point-pilot-warn">
-          <span className="point-pilot-badge point-pilot-badge-first">Undone</span> These events
-          were later undone; the item stays resolved.
-        </p>
-      )}
     </section>
   );
 }
@@ -238,6 +278,7 @@ function ReviewCard({
   const title = reviewItemTitle(item);
   const preview = previewDescription(item);
   const pending = item.status === "pending";
+  const reopened = pending && item.previous_resolutions.length > 0;
 
   return (
     // tabIndex so Load more can move focus to the first card it added.
@@ -251,6 +292,12 @@ function ReviewCard({
       <p className="point-pilot-review-meta">
         Held <time dateTime={item.created_at}>{formatOccurredAt(item.created_at)}</time>
       </p>
+      {reopened && (
+        <p className="point-pilot-review-reopened">
+          <span className="point-pilot-badge point-pilot-badge-first">Back in the queue</span> The
+          last decision was undone, so it's waiting for a decision again.
+        </p>
+      )}
       <dl className="point-pilot-review-facts">
         <dt>Held entry</dt>
         <dd>{heldDescription(item)}</dd>
@@ -263,6 +310,7 @@ function ReviewCard({
           </>
         )}
       </dl>
+      <PreviousDecisions item={item} />
       {pending ? (
         <Choices item={item} title={title} resolving={resolving} onResolve={onResolve} />
       ) : (
